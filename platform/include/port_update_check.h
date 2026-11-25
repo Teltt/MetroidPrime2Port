@@ -9,7 +9,7 @@
 // even offline, until this build is that version or newer.
 namespace PortUpdateCheck {
 
-constexpr const char* kRepo = "Odrannnn/MetroidPrime2Port";
+constexpr const char* kRepo = "bshar1865/MetroidPrime2Port";
 
 struct Release {
   std::string version; // "0.19.0", no leading v

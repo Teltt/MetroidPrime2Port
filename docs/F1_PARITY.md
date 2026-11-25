@@ -137,7 +137,7 @@ Statuses:
 | Flaahgra boss theme | audio.cpp:40 | — | MP1-ONLY: Prime 1 boss |
 | Language | own section, tabs.cpp:202; rows remastered.cpp:131-143 | inside Game section, game_sections.cpp:154 | DIFF: placement |
 | Speedrun | tabs.cpp:203 | tabs.cpp:16 | SAME |
-| Updates (Check for updates, Check now, Open release page) | game_sections.cpp:271,301,307 | game_sections.cpp `DrawUpdateSection`, `ApplyUpdateCheck`; `port_update_check`, `port_ws`, `port_json` copied from MP1; setting `update_check`, env `MP2_UPDATE_CHECK=0` | SAME (feed: GitHub releases of `Odrannnn/MetroidPrime2Port`; OpenSSL via `find_package` on desktop, built from source on Android; a repo with no release yet shows the HTTP 404 as a failed check) |
+| Updates (Check for updates, Check now, Open release page) | game_sections.cpp:271,301,307 | game_sections.cpp `DrawUpdateSection`, `ApplyUpdateCheck`; `port_update_check`, `port_ws`, `port_json` copied from MP1; setting `update_check`, env `MP2_UPDATE_CHECK=0` | SAME (feed: GitHub releases of `bshar1865/MetroidPrime2Port`; OpenSSL via `find_package` on desktop, built from source on Android; a repo with no release yet shows the HTTP 404 as a failed check) |
 
 ## Controls page
 
