@@ -14,6 +14,14 @@ Inside a mod:
 - a file named `<8 hex digits>.<TYPE>` (`1A2B3C4D.TXTR`, `0552A456.STRG`), anywhere in the mod, replaces
   that resource, uncompressed, in every PAK holding it. The PAK is served as a virtual file whose table
   points past the original data, where the loose file is appended (32-byte aligned).
+- a file named like that but placed under a folder named like a PAK (`Metroid3.pak/1A2B3C4D.ANIM`, any
+  case, anywhere on the way) is also **added** to that PAK when the PAK holds no such resource: its table
+  grows by 20 bytes per added entry and everything after it moves down by that rounded up to 32, so every
+  existing entry's offset stays valid (`PatchPak`'s `added` list). A resource
+  the PAK already holds is replaced as above. One mod folder entry per (type, id): the same id under two PAK
+  folders keeps the later one. Which PAK to name is the one the game has loaded when it asks for the
+  resource (put an animation in the PAK that holds the character it belongs to; an animation tool's `where` command
+  names the PAK of any id).
 - `.txt/.md/.json/.png/...` files are ignored silently.
 
 `platform/port_mods.cpp` (scan, plan, register with Aurora's DVD overlays) runs from `main.cpp` right

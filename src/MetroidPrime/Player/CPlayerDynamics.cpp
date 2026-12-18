@@ -1,3 +1,9 @@
+#include "Kyoto/Math/CVector3f.hpp"
+#include "MetroidPrime/CWorld.hpp"
+#include "MetroidPrime/BodyState/CBodyState.hpp"
+#include "MetroidPrime/CAxisAngle.hpp"
+#include "MetroidPrime/CStateManager.hpp"
+#include "MetroidPrime/Player/CPlayerReticle.hpp"
 #include "MetroidPrime/Player/CPlayer.hpp"
 
 #include "Collision/CCollidableSphere.hpp"
@@ -47,7 +53,7 @@ static const CMaterialList BallTransitionExclude =
     CMaterialList(kMT_ProjectilePassthrough, kMT_Player, kMT_Character, kMT_CameraPassthrough);
 static const CMaterialFilter BallTransitionCollide =
     CMaterialFilter::MakeIncludeExclude(BallTransitionInclude, BallTransitionExclude);
-
+static const float skAllowedTurnRate=0.8726646259971648f;
 static const float skStrafeDistances[] = {11.8f, 11.8f, 11.8f, 5.f, 6.f, 5.f, 5.f, 6.f};
 static const float skDashStrafeDistances[] = {11.8f, 30.f, 22.6f, 10.f, 10.f, 10.f, 10.f, 10.f};
 static const float skDashClampSpeeds[] = {11.8f, 18.f, 15.f, 10.f, 10.f, 10.f, 10.f, 10.f};
@@ -66,11 +72,11 @@ CVector3f CPlayer::GetDampedClampedVelocityWR() const {
   CVector3f localVelocity = GetTransform().TransposeRotate(GetVelocityWR());
 #ifdef TARGET_PC
   if (PortDirectAimControls() && mOrbitState == kOS_NoOrbit) {
-    float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale();
+    float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
     if (GetSurfaceRestraint() == kSR_Air) {
       friction = 3.5f * CVector2f(localVelocity.GetX(), localVelocity.GetY()).Magnitude() / GetMass();
     }
-    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale();
+    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
     const PortMouse::Planar velocity = PortMouse::DampMovement(
         {localVelocity.GetX(), localVelocity.GetY()}, friction * acceleration, maxSpeed / acceleration);
     localVelocity.SetX(velocity.right);
@@ -81,7 +87,7 @@ CVector3f CPlayer::GetDampedClampedVelocityWR() const {
 #endif
   if (mOrbitState == kOS_NoOrbit) {
 #ifdef TARGET_PC
-    float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale();
+    float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
 #else
     float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint());
 #endif
@@ -103,7 +109,7 @@ CVector3f CPlayer::GetDampedClampedVelocityWR() const {
     }
   }
 #ifdef TARGET_PC
-  const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale();
+  const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
   localVelocity.SetY(CMath::Limit(localVelocity.GetY(), maxSpeed / acceleration));
 #else
   const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint());
@@ -291,7 +297,7 @@ void CPlayer::ComputeDash(const CFinalInput& input, float dt, CStateManager& mgr
   }
   CVector3f useOrbitToPlayer = orbitToPlayer;
 #ifdef TARGET_PC
-  float strafeVelocity = dt * (skStrafeDistances[GetSurfaceRestraint()] * WalkScale());
+  float strafeVelocity = dt * (skStrafeDistances[GetSurfaceRestraint()] * WalkScale()* speedBoostScale);
 #else
   float strafeVelocity = dt * skStrafeDistances[GetSurfaceRestraint()];
 #endif
@@ -344,7 +350,7 @@ void CPlayer::ComputeDash(const CFinalInput& input, float dt, CStateManager& mgr
 
 #ifdef TARGET_PC
   strafeVelocity =
-      dt * (forwardInput * (skOrbitForwardDistances[GetSurfaceRestraint()] * WalkScale()));
+      dt * (forwardInput * (skOrbitForwardDistances[GetSurfaceRestraint()] * WalkScale()* speedBoostScale));
 #else
   strafeVelocity = dt * (forwardInput * skOrbitForwardDistances[GetSurfaceRestraint()]);
 #endif
@@ -383,8 +389,120 @@ CVector3f CPlayer::PortMovementInput(const CFinalInput& input) const {
   return CVector3f(axes.right, axes.forward, 0.f);
 }
 #endif
+bool CPlayer::CanEnterSpeedBoost(float dt){
+  if (isBoosting){
+  return false;
+}CVector3f vel=GetVelocityWR();
+vel = CVector3f::ProjectPlane(vel,CVector3f::Up());
+	if ((vel.Magnitude()) >GetTweakPlayer()->GetPlayerTranslationMaxSpeed(kSR_Normal)*WalkScale()*0.3333f){
+		if(IsOnGround() && mHitWallDuringMove == false){
+			boostTime = CMath::Min(boostTime+dt,5.0f);
+    }
+  }
+	else{
+		boostTime = 0;
+  }
+  const bool darkOrBetter = GetPlayerState()->GetCurrentSuitRaw() >= CPlayerState::kPS_Dark;
+	return darkOrBetter && boostTime >= 3.0;
+};
+bool CPlayer::WillExitSpeedBoost(float dt){
+  if (!isBoosting){
+		return false;
+  }CVector3f vel=GetVelocityWR();
+vel = CVector3f::ProjectPlane(vel,CVector3f::Up());
+CVector3f hitwall = wallInfo.norm;
+hitwall = CVector3f::ProjectPlane(hitwall,CVector3f::Up());
+hitwall = hitwall.AsNormalizedSafe();
+  if ((vel.Magnitude()) >GetTweakPlayer()->GetPlayerTranslationMaxSpeed(kSR_Normal)*WalkScale()*0.3333f){
+		if((IsOnGround() && mHitWallDuringMove) ||(IsOnGround() && !(CVector3f::Dot(hitwall,vel.AsNormalizedSafe())<=-0.01f)) || !IsOnGround()){
+			boostTime = CMath::Min(boostTime+dt,5.0f);
+    }
+  }
+	if (boostTime <= 2.5){
+		return true;
+  }
+	return ((GetVelocityWR().Magnitude()) <GetTweakPlayer()->GetPlayerTranslationMaxSpeed(kSR_Normal)*WalkScale()*0.6666f);
+}
+void CPlayer::ProcessSpeedBoost(float dt, const CStateManager & mgr){
 
+		if (CanEnterSpeedBoost(dt) && !isBoosting){
+      isBoosting = true;
+      speedBoostScale = 2.8f;
+    }
+		if (WillExitSpeedBoost(dt) && isBoosting){
+      isBoosting=false;
+      speedBoostScale = 1.0f;
+    }
+  CVector3f vel=GetVelocityWR();
+vel = CVector3f::ProjectPlane(vel,CVector3f::Up());
+	float add = -abs(CVector3f::GetAngleDiff(prevSpeedBoostVelXZ,vel));
+	add+=(skAllowedTurnRate*dt);
+	float fac = CMath::Clamp(CMath::ReMap(add,0.0f,-0.02f,1.0f,500.f),1.0f,300.f);
+	if (add > 0 && ! isBoosting){
+		add = 0.0;
+  }
+	if (!isBoosting and fac > 100){
+		fac*=1.5;
+  }
+	add*=fac;
+	add*=dt;
+	add*=0.4;
+	boostTime +=add; 
+	boostTime = CMath::Clamp(boostTime,0.0f,5.0f);
+	prevSpeedBoostVelXZ = vel;
+}
 void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, float dt) {
+  ProcessSpeedBoost(dt, mgr);
+  stickWorld = GetTransform().Rotate(PortMovementInput(input));
+  CVector3f velocityFlat = CVector3f::ProjectPlane(GetVelocityWR(),CVector3f::Up());
+  if (CVector3f::Dot(stickWorld,velocityFlat.AsNormalizedSafe() ) <= 0.0f && !(stickWorld.Magnitude() <= 0.05f) && isBoosting &&IsOnGround()){
+    isBoosting = false;
+    speedBoostScale = 1.0f;
+    shinesparkState = kShSp_Draining;
+    shinesparkTimer = 7.77f;
+  }
+  if (stickWorld.Magnitude() <= 0.05f && JumpPressed(input) && shinesparkState== kShSp_Draining){
+      shinesparkState = kShSp_Aiming;
+      ApplyImpulseWR(-GetVelocityWR()* GetMass()+CVector3f::Up()* GetMass()*1.5f, CAxisAngle::Identity());
+      mMovementState = NPlayer::kMS_Jump;
+      shinesparkTimer = 2.214f;
+  }
+  if(shinesparkState != kShSp_Idle){
+    shinesparkTimer -= dt;
+    shinesparkTimer = CMath::Max(shinesparkTimer, 0.0f);
+    if (shinesparkState == kShSp_Draining){
+      if (shinesparkTimer == 0.0f){
+        shinesparkState = kShSp_Idle;
+      }
+    }else
+    if (shinesparkState == kShSp_Aiming){
+      ApplyForceWR(CVector3f::Down()* GetMass()*0.5f, CAxisAngle::Identity());
+      if (shinesparkTimer == 0){
+        shinesparkState = kShSp_Sparking;
+        shinesparkTimer = 15.0f;
+        sparkDir = -(GetTranslation()-PortMouse::sReticle.hitPos).AsNormalizedSafe();
+      }
+      return;
+    }else if(shinesparkState == kShSp_Sparking) {
+      GetMorphBall()->ApplyScrewAttackDamage(dt,mgr);
+      SetWallInfo(mgr,false);
+
+      //AI generated code for basic engine interaction until next //
+      const CGameArea* area = mgr.GetWorld()->GetArea(GetCurrentAreaId());
+      const CAABox& bounds = area->GetAABB();
+      const bool outside = !bounds.PointInside(GetTranslation()+GetVelocityWR()*dt*2.0f);
+      // End of AI generated code, added the velocity term myself
+      if (shinesparkTimer == 0.0f || wallInfo.hit||IsOnGround() ||outside){
+        SetMoveState(NPlayer::kMS_ApplyJump, mgr);
+        shinesparkState = kShSp_Idle;
+        shinesparkTimer = 0.0f;
+        ApplyImpulseWR(-GetVelocityWR()* GetMass()+CVector3f::Down()*GetMass()*1.0f,CAxisAngle::Identity());
+        return;
+      }
+      ApplyImpulseWR(-GetVelocityWR()* GetMass()+sparkDir*GetTweakPlayer()->GetPlayerTranslationMaxSpeed(CPlayer::kSR_Normal)* GetMass()*4.0f, CAxisAngle::Identity());
+      return;
+    }
+  }
   const float jumpInput = JumpInput(input, mgr);
 #ifdef TARGET_PC
   // The Prime port's rule for direct aim (`MetroidPrimePort`'s "direct aim without Remastered
@@ -459,11 +577,11 @@ void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, floa
   float forwardForce;
   if (!close_enough(0.f, forwardInput)) {
 #ifdef TARGET_PC
-    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale();
-    const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale();
+    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
+    const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
     const float mass = GetMass();
     const float acceleration =
-        GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale();
+        GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
 #else
     const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint());
     const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint());
@@ -480,7 +598,7 @@ void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, floa
         1.f);
 #ifdef TARGET_PC
     forwardForce =
-        forwardFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale();
+        forwardFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
 #else
     forwardForce =
         forwardFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint());
@@ -492,11 +610,11 @@ void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, floa
   float strafeForce;
   if (!close_enough(0.f, strafeInput)) {
 #ifdef TARGET_PC
-    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale();
-    const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale();
+    const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
+    const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
     const float mass = GetMass();
     const float acceleration =
-        GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale();
+        GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
 #else
     const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint());
     const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint());
@@ -513,7 +631,7 @@ void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, floa
         1.f);
 #ifdef TARGET_PC
     strafeForce =
-        strafeFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale();
+        strafeFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
 #else
     strafeForce =
         strafeFraction * GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint());
@@ -526,9 +644,9 @@ void CPlayer::ComputeMovement(const CFinalInput& input, CStateManager& mgr, floa
     const CVector3f velocity = GetTransform().TransposeRotate(GetVelocityWR());
     const PortMouse::Planar force = PortMouse::MovementForce(
         {strafeInput, forwardInput}, {velocity.GetX(), velocity.GetY()},
-        GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale(),
-        GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale(),
-        GetMass(), dt, GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale());
+        GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale,
+        GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale()* speedBoostScale,
+        GetMass(), dt, GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale()* speedBoostScale);
     strafeForce = force.right * GetAcceleration();
     forwardForce = force.forward * GetAcceleration();
   }
@@ -680,6 +798,7 @@ float CPlayer::JumpInput(const CFinalInput& input, CStateManager& mgr) {
   if (!ShouldSampleFailsafe(mgr)) {
     return 0.f;
   }
+  
   if (IsMorphBallTransitioning()) {
     if (JumpPressed(input) && mMorphBallState == kMS_Morphing &&
         mSpawnedMorphBallState == kMS_Morphed && mJumpPresses == 3) {
@@ -721,10 +840,31 @@ float CPlayer::JumpInput(const CFinalInput& input, CStateManager& mgr) {
   if (submerged) {
     doubleJumpImpulse *= waterScale;
   }
+  if ((mMovementState == NPlayer::kMS_ApplyJump ||mMovementState == NPlayer::kMS_Jump)&&
+    JumpPressed(input) && wallInfo.hit > 0.0f&&spinJump && CVector3f::Dot(stickWorld,wallInfo.norm)>= -0.7f
+  ){
+    float jumpImpulse = GetTweakPlayer()->GetDoubleJumpImpulse()*0.7f;
+    mJumpPresses =1;
+    mSjTimer = GetTweakPlayer()->GetMaxDoubleJumpWindow();
+          const CVector3f v = GetVelocityWR();
+          CVector3f vflat = v;
+          vflat.SetZ(0.0f);
+          
+          CVector3f dir= wallInfo.norm * 0.15f +  vflat.AsNormalizedSafe()* 0.75f;
+          dir.SetZ(0.0f); dir.Normalize();
+          const float bootsMultiplier = mPlayerState->HasPowerUp(CPlayerState::kIT_SpaceJumpBoots)? 2.5f:1.25f;
+          float wallSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale*bootsMultiplier;
+          ApplyImpulseWR(CVector3f(dir.GetX() * wallSpeed - v.GetX(),
+                                  dir.GetY() * wallSpeed - v.GetY(),
+                                  jumpImpulse - v.GetZ()) * GetMass(), CAxisAngle::Identity());
+          SetMoveState(NPlayer::kMS_Jump, mgr);
+    return waterScale * (verticalDoubleJumpAccel * GetMass());
+  }
   if (mMovementState == NPlayer::kMS_ApplyJump) {
+    
     const float threshold =
         GetTweakPlayer()->GetMaxDoubleJumpWindow() - GetTweakPlayer()->GetMinDoubleJumpWindow();
-    if (JumpPressed(input)) {
+    if (JumpPressed(input) && spinJump) {
       if (threshold >= mSjTimer && mSjTimer > 0.f) {
         mLastSpaceJumpPosition = GetTranslation();
         SetMoveState(NPlayer::kMS_Jump, mgr);
@@ -776,6 +916,8 @@ float CPlayer::JumpInput(const CFinalInput& input, CStateManager& mgr) {
                  mPlayerState->HasPowerUp(CPlayerState::kIT_GravityBoost) && JumpHeld(input)) {
         StartGravityBoost(mgr);
       }
+    }else if (JumpPressed(input)){
+      spinJump = true;
     }
     return GetGravity() * GetMass();
   }
@@ -783,6 +925,7 @@ float CPlayer::JumpInput(const CFinalInput& input, CStateManager& mgr) {
       (mMovementState == NPlayer::kMS_Jump && mMinJumpTimeout <= mStartingJumpTimeout)) {
     if (mMovementState != NPlayer::kMS_Jump) {
       if (JumpPressed(input)) {
+        spinJump = GetVelocityWR().Magnitude()> 0.25f; 
         mLastJumpPosition = GetTranslation();
         SetMoveState(NPlayer::kMS_Jump, mgr);
         return waterScale * (verticalJumpAccel * GetMass());
@@ -989,11 +1132,11 @@ float CPlayer::GetBallMaxVelocity() const {
 
 float CPlayer::GetActualFirstPersonMaxVelocity(float dt) const {
 #ifdef TARGET_PC
-  const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint()) * WalkScale();
+  const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint())* speedBoostScale;
   const float frictionForce = friction * GetMass();
-  const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale();
+  const float maxSpeed = GetTweakPlayer()->GetPlayerTranslationMaxSpeed(GetSurfaceRestraint()) * WalkScale()* speedBoostScale;
   const float acceleration =
-      GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint()) * WalkScale();
+      GetTweakPlayer()->GetMaxTranslationalAcceleration(GetSurfaceRestraint())* speedBoostScale;
 #else
   const float friction = GetTweakPlayer()->GetPlayerTranslationFriction(GetSurfaceRestraint());
   const float frictionForce = friction * GetMass();
@@ -1017,6 +1160,7 @@ void CPlayer::CollidedWith(const TUniqueId& id, const CCollisionInfoList& list,
   if (mMorphBallState != kMS_Unmorphed) {
     mMorphBall->CollidedWith(id, list, mgr);
   }
+  
 }
 
 CTransform4f CPlayer::GetPrimitiveTransform() const {
@@ -1221,7 +1365,7 @@ float CPlayer::UpdateCameraBob(float dt, CStateManager& mgr) {
     const float forwardSpeed = CVector3f::Dot(velocity, GetTransform().GetForward());
     const float maxSpeed = GetActualFirstPersonMaxVelocity(dt);
 #ifdef TARGET_PC
-    const float strafeSpeed = skStrafeDistances[GetSurfaceRestraint()] * WalkScale();
+    const float strafeSpeed = skStrafeDistances[GetSurfaceRestraint()] * WalkScale() * speedBoostScale;
 #else
     const float strafeSpeed = skStrafeDistances[GetSurfaceRestraint()];
 #endif
@@ -1337,6 +1481,15 @@ const bool CPlayer::UpdatePlayerRagDoll(float dt, CStateManager& mgr) {
 
 void CPlayer::UpdatePlayerBodyController(float dt, CStateManager& mgr) {
   CPlayerBodyStateCmdMgr& commandMgr = mBodyController->CommandMgr();
+  const bool charging = mPlayerState->GetChargeBeamFactor() > dt*3;
+  if (mGun->GetFiring() && !charging){
+    spinJump= false;
+  }
+
+  //AI generated bool condition, not much point in rewriting it//
+  const bool sparkSpin = shinesparkState == kShSp_Aiming || shinesparkState == kShSp_Sparking;
+  //
+  int jump_command = (spinJump||sparkSpin)? 5: 0;
   if (mPlayerState->IsPlayerAlive()) {
     switch (mMorphBallState) {
     case kMS_Unmorphed:
@@ -1344,13 +1497,13 @@ void CPlayer::UpdatePlayerBodyController(float dt, CStateManager& mgr) {
         if (mGrappleState != kGS_JumpOff) {
           commandMgr.DeliverCmd(CPBCGrappleCmd(0));
         } else {
-          commandMgr.DeliverCmd(CPBCJumpCmd(0, 0));
+          commandMgr.DeliverCmd(CPBCJumpCmd((mBodyController->IsFastLocomotion())?1:0, jump_command));
         }
-      } else if (mMovementState == NPlayer::kMS_ApplyJump || mMovementState == NPlayer::kMS_Jump) {
+      } else if (mMovementState == NPlayer::kMS_ApplyJump || mMovementState == NPlayer::kMS_Jump ||sparkSpin) {
         if (mBodyController->IsFastLocomotion()) {
-          commandMgr.DeliverCmd(CPBCJumpCmd(1, 0));
+          commandMgr.DeliverCmd(CPBCJumpCmd(1, jump_command));
         } else {
-          commandMgr.DeliverCmd(CPBCJumpCmd(0, 0));
+          commandMgr.DeliverCmd(CPBCJumpCmd(0, jump_command));
         }
       } else {
         mBodyController->SetLocomotionMode(1);
@@ -1366,8 +1519,8 @@ void CPlayer::UpdatePlayerBodyController(float dt, CStateManager& mgr) {
     default:
       break;
     }
-    if (mgr.IsMultiplayer() &&
-        (mInFreeLook || (mOrbitState != kOS_NoOrbit && mOrbitState != kOS_Grapple))) {
+    if (
+        (mInFreeLook||mCameraState == kCS_FirstPerson || (mOrbitState != kOS_NoOrbit && mOrbitState != kOS_Grapple))) {
       if (!mBodyController->IsMoving()) {
         mBodyController->SetLocomotionMode(6);
       }
@@ -1704,6 +1857,7 @@ void CPlayer::UpdateTransitionFilter(float dt, CStateManager& mgr) {
 void CPlayer::UpdateMorphBallTransition(float dt, CStateManager& mgr) {
   const EPlayerMorphBallState morphState = mMorphBallState;
   if (mgr.IsMultiplayer() || !mBodyController->IsLocomotionActive() ||
+  mMorphBallState != kMS_Morphed ||
       !mgr.GetCameraManager(mPlayerIndex)->IsInFPCamera()) {
     const CAdvancementDeltas deltas = UpdateAnimation(dt, mgr, true);
     if (mBodyController->IsMorphTransitionActive()) {

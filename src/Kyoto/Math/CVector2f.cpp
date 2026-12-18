@@ -14,7 +14,9 @@ CVector2f& CVector2f::Normalize() {
 
   return *this;
 }
-
+CVector2f CVector2f::FromAngle(const float& angle){
+    return CVector2f(CMath::SlowCosineR(angle), CMath::SlowSineR(angle));
+}
 CVector2f& CVector2f::operator+=(const CVector2f& rhs) {
   mX += rhs.GetX();
   mY += rhs.GetY();

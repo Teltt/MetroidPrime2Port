@@ -10,7 +10,12 @@
 //  - a file named <8 hex digits>.<4 letters> (1A2B3C4D.TXTR), anywhere in the
 //    mod, replaces that resource in every PAK that holds it. The PAK is served
 //    as a virtual file: its table patched to point past the original data, where
-//    the loose file is appended.
+//    the loose file is appended;
+//  - the same file placed under a folder named like a PAK (`Metroid3.pak/1A2B3C4D.ANIM`,
+//    any case) is also ADDED to that PAK when it holds no such resource, so a mod can bring
+//    new resources (new animations) and not only replace existing ones. The PAK's table
+//    grows and its data moves down by a multiple of 32 bytes; the resource is appended
+//    like a replacement.
 // Mods are read at startup, and again by Reload() (F1 > Mods > Reload mods, which
 // reopens every PAK and rebuilds the room): the game caches PAK tables when it boots.
 
@@ -80,6 +85,9 @@ struct LooseResource {
   std::string hostPath;
   uint64_t hostSize = 0;
   std::string mod;
+  // Lower-case file name of the PAK this resource is added to when that PAK lacks it
+  // ("metroid3.pak"); empty: replace only.
+  std::string pak;
 };
 
 // A PAK with `loose` swapped in: header is at least table.headerEnd bytes of
@@ -87,8 +95,13 @@ struct LooseResource {
 // resource's type and id points at that resource's appended copy. The original
 // data comes from the base disc (kSource), or from sourceHost when that is set
 // (a PAK a mod replaced whole).
+// `added` are resources the table does not hold: each gets a new table entry (uncompressed).
+// The caller must not list a resource in both `loose` and `added`. With additions, the
+// table grows by 20 bytes per entry and everything after it moves down by that, rounded up
+// to 32, so every original entry's offset (and every alignment) is kept consistent.
 VirtualFile PatchPak(const std::vector<uint8_t>& header, const PakTable& table, uint64_t originalSize,
-                     const std::vector<const LooseResource*>& loose, const std::string& sourceHost = {});
+                     const std::vector<const LooseResource*>& loose, const std::string& sourceHost = {},
+                     const std::vector<const LooseResource*>& added = {});
 
 // How a Reader reaches the file being patched. Tests supply their own.
 struct SourceIo {

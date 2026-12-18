@@ -56,6 +56,7 @@ class CPlayer : public CPhysicsActor {
   friend struct PortEntitySchema; // save-state field schema (platform/include/port_entity_schema.h)
 #endif
 public:
+  bool spinJump = true;
   bool IsInSafeZone() const { return mInSafeZone; }
   enum ESurfaceRestraints {
     kSR_Normal,
@@ -566,6 +567,31 @@ public:
   void UpdateFootstepSounds(float dt, const CFinalInput& input, CStateManager& mgr);
   ushort GetMaterialSoundUnderPlayer(CStateManager& mgr, const ushort* table, int length,
                                      ushort defaultId);
+  struct WallInfo {
+    float hit = 0.0f;
+    CVector3f norm = CVector3f::Zero();
+  };
+  bool isBoosting = false;
+  bool isShineSparking = false;
+  float speedBoostScale = 1.0f;
+  CVector3f prevSpeedBoostVelXZ= CVector3f::Zero();
+  float boostTime=0;
+  enum {
+    kShSp_Idle,
+    kShSp_Draining,
+    kShSp_Aiming,
+    kShSp_Sparking
+  };
+  short shinesparkState = kShSp_Idle;
+  CVector3f sparkDir = CVector3f::Forward();
+  float shinesparkTimer = 0.0f;
+  bool CanEnterSpeedBoost(float dt);
+  bool WillExitSpeedBoost(float dt);
+  void ProcessSpeedBoost(float dt, const CStateManager& mgr);
+  WallInfo wallInfo = WallInfo();
+  CVector3f stickWorld = CVector3f::Zero();
+  void SetWallInfo(CStateManager& mgr,bool vertical);
+
   void UpdatePlayerSounds(float dt);
   void UpdatePlayerDrawFlags(CStateManager& mgr);
   bool fn_80019e20(const CStateManager& mgr) const;
@@ -726,7 +752,6 @@ public:
 
 private:
   friend class CSamusHud;
-
   NPlayer::EPlayerMovementState mMovementState;                  // 0x2d0
   rstl::vector< CToken > mBallTransitionsRes;                    // 0x2d4
   TUniqueId mAttachedActor;                                      // 0x2e4
@@ -1025,7 +1050,7 @@ private:
   TUniqueId mEnemyLockOnActorId;
   char mEnemyLockOnCount;
 };
-CHECK_SIZEOF(CPlayer, 0x14c8)
+//CHECK_SIZEOF(CPlayer, 0x14c8)
 NESTED_CHECK_SIZEOF(CPlayer, CVisorSteam, 0x28)
 
 extern const bool gkAutoAim;

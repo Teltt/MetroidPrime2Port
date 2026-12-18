@@ -60,6 +60,20 @@ float CVector3f::Magnitude() const {
   mag += mZ * mZ;
   return CMath::SqrtF(mag);
 }
+  CVector3f CVector3f::Max(CVector3f a, CVector3f b){
+    return CVector3f(
+      CMath::Max(a.GetX(),b.GetX()),
+      CMath::Max(a.GetY(),b.GetY()),
+      CMath::Max(a.GetZ(),b.GetZ())
+    );
+  };
+  CVector3f CVector3f::Min(CVector3f a, CVector3f b){
+    return CVector3f(
+      CMath::Min(a.GetX(),b.GetX()),
+      CMath::Min(a.GetY(),b.GetY()),
+      CMath::Min(a.GetZ(),b.GetZ())
+    );
+  };
 
 CVector3f CVector3f::AsNormalized() const {
   float mag = 1.f / Magnitude();
@@ -68,7 +82,17 @@ CVector3f CVector3f::AsNormalized() const {
   float z = mZ * mag;
   return CVector3f(x, y, z);
 }
-
+CVector3f CVector3f::AsNormalizedSafe() const {
+  float mag = Magnitude();
+  if (mag > 0){
+    mag = 1.0f/mag;
+  float x = mX * mag;
+  float y = mY * mag;
+  float z = mZ * mag;
+  return CVector3f(x, y, z);
+  }
+  return CVector3f::Zero();
+}
 bool CVector3f::IsNotInf() const {
   int x = __HI(mX);
   int y = __HI(mY);

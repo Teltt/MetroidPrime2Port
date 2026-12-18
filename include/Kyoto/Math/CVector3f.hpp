@@ -43,7 +43,10 @@ public:
   static CVector3f Slerp(const CVector3f& a, const CVector3f& b, const CRelAngle& angle);
   CVector3f& Normalize();
   float Magnitude() const;
+  static CVector3f Max(CVector3f a, CVector3f b);
+  static CVector3f Min(CVector3f a, CVector3f b);
   CVector3f AsNormalized() const;
+  CVector3f AsNormalizedSafe() const;
   bool IsNotInf() const;
   bool IsMagnitudeSafe() const;
   bool CanBeNormalized() const;
@@ -65,6 +68,16 @@ public:
     const float y = (lhs.GetZ() * rhs.GetX()) - (rhs.GetZ() * lhs.GetX());
     const float z = (lhs.GetX() * rhs.GetY()) - (rhs.GetX() * lhs.GetY());
     return CVector3f(x, y, z);
+  }
+  static CVector3f MoveToward(const CVector3f& from, const CVector3f& to, float delta) {
+    const CVector3f diff(to.GetX() - from.GetX(), to.GetY() - from.GetY(), to.GetZ() - from.GetZ());
+    const float len = diff.Magnitude();
+    if (len <= delta || len < 1.e-6f) {
+      return to;
+    }
+    const float f = delta / len;
+    return CVector3f(from.GetX() + diff.GetX() * f, from.GetY() + diff.GetY() * f,
+                    from.GetZ() + diff.GetZ() * f);
   }
 
   float& operator[](EDimX dim) { return mX; }
@@ -119,7 +132,21 @@ public:
   static const CUnitVector3f& Forward();
   static const CUnitVector3f& Back();
   static const CVector3f& One() { return sOneVector; }
-
+static CVector3f Project(const CVector3f& v, const CVector3f& onto) { // Math.project
+    const float denom = CVector3f::Dot(onto, onto);
+    if (denom < 1.e-12f) {
+      return CVector3f::Zero();
+    }
+    const float factor = CVector3f::Dot(v, onto) / denom; // signed: negative when v points away
+    return CVector3f(onto.GetX() * factor, onto.GetY() * factor, onto.GetZ() * factor);
+}
+  static CVector3f ProjectPlane(const CVector3f& v, const CVector3f& normal) { // Math.project_plane
+    CVector3f projected = Project(v, normal);
+    return CVector3f(v.GetX()-projected.GetX(),v.GetY()-projected.GetY(),v.GetZ()-projected.GetZ());
+  }
+  static float SignedLength(const CVector3f& v, const CVector3f& axis) { // Math.signed_length
+  return CVector3f::Dot(v, axis.AsNormalized());
+  }
 protected:
   float mX;
   float mY;

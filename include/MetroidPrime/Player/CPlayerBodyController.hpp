@@ -74,6 +74,7 @@ public:
   // Reconstructed accessors for the existing native animation masks.
   bool IsMoving() const { return mMoving; }
   bool IsFastLocomotion() const { return mFastLocomotion; }
+  bool IsJumpSpinning() const { return mJump.spinning; }
   bool IsLocomotionActive() const { return mLocomotionActive; }
   bool IsMorphTransitionActive() const { return mMorphTransitionActive; }
   void SetLocomotionMode(int mode) { mLocomotion.SetLocomotionMode(mode); }
@@ -162,6 +163,7 @@ private:
     bool PlayHardLanding(CStateManager& mgr, CPlayerBodyController& controller);
 
     EState mState;
+    bool spinning;
     int mAnimationVariant;
     bool mDoubleJumpStarted : 1;
     bool mHardLandingPending : 1;

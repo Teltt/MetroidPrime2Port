@@ -23,6 +23,8 @@
 
 namespace {
 
+float storedTravelx =0.0f;
+float storedTravely = 0.0f;
 PortMouse::AimState sAim;
 bool sEnabled = false;
 bool sStickEnabled = false;
@@ -82,7 +84,8 @@ PortMouse::PointerAim sPointer;
 // The last update left the pointer free under a lock (lock-on free aim).
 bool sLockFree = false;
 bool sPointerEnabled = false;
-bool sPointerFree = false;
+bool sPointerFree = true;
+//The AI Is thinking and wasting electricity... ugh...
 // The console's `pointeraim <x> <y>` holds the pointer there (free, the view not turned) until
 // `pointeraim 0 0`, so a harness can aim it without a mouse.
 bool sDebugHold = false;
@@ -324,8 +327,6 @@ void AddStickAim(float x, float y, float dt) {
   std::lock_guard< std::mutex > lock(sPendingMutex);
   sPendingX += dx;
   sPendingY += dy;
-  sStickPendingX += dx;
-  sStickPendingY += dy;
 }
 
 bool TouchEnabled() {
@@ -352,6 +353,7 @@ void AddTouchAim(float dxDp, float dyDp) {
   // Plain drags feed deltas only (MP1's model); the deltas themselves claim the view.
   sTouchAimLatched = true;
   std::lock_guard< std::mutex > lock(sPendingMutex);
+  //IDK IF THIS IS MOUSE
   sPendingX += dxDp * sTouchAimSpeed;
   sPendingY += dyDp * sTouchAimSpeedY;
 }
@@ -447,7 +449,16 @@ void AddMotion(float dx, float dy) {
   sPendingX += dx;
   sPendingY += dy;
 }
-
+bool AimTravel(float& dx, float&  dy) {
+  if (PortRadial::Capturing() || sUiActive) { dx = dy = 0.f; return false; }
+  dx = storedTravelx;
+  dy = storedTravely;
+  //Not exactly outsmarting the AI here, at least I named the variables differently
+  //Now I'm gonna ask it where exactly do I wire in the reticle struct?
+  //I also need to wire reticle.Reset into this
+  //Multiplayer is gonna be so broken after this lol
+  return true;
+}
 // Photo mode (PortPhoto) owns the grab while active: UpdateAim is not reached then, so whatever
 // gameplay left grabbed is released here unless the free camera's mouse look wants it, and
 // nothing else (SetCapture) can change it. EndPhotoCapture hands it back, released, so
@@ -473,9 +484,7 @@ bool TakePhotoLook(float& yawDegrees, float& pitchDegrees) {
   if (dx == 0.f && dy == 0.f) {
     return false;
   }
-  constexpr float kDegrees = 57.29578f;
-  yawDegrees = -dx * sSensitivity * kDegrees * (sInvertX ? -1.f : 1.f);
-  pitchDegrees = -dy * sSensitivity * kDegrees * (sInvertY ? -1.f : 1.f);
+
   return true;
 }
 
@@ -491,10 +500,7 @@ void AddGyroPointer(float yaw, float pitch, float dt, float sweep, float scaleY)
   if (!(px > 0.f)) {
     return;
   }
-  const float cursor = 2.f / sweep * dt / px;
-  std::lock_guard< std::mutex > lock(sPendingMutex);
-  sPendingX += yaw * cursor;
-  sPendingY -= pitch * cursor * scaleY;
+
 }
 
 void AddGyroCamera(float yaw, float pitch, float dt, float sensitivity, float sensitivityY) {
@@ -502,16 +508,7 @@ void AddGyroCamera(float yaw, float pitch, float dt, float sensitivity, float se
   if (!std::isfinite(yaw) || !std::isfinite(pitch) || !(dt > 0.f) || !(sSensitivity > 0.f)) {
     return;
   }
-  // MP1's natural scale: the pending pixels become sSensitivity rad each, with the mouse inversion
-  // applied, so divide that out and pre-undo the inversion: the camera turns `sensitivity` times
-  // the pad's angle whatever the mouse is set to. x right / y up; the aim state expects right/down.
-  const float sx = sInvertX ? -1.f : 1.f;
-  const float sy = sInvertY ? -1.f : 1.f;
-  const float scale = sensitivity * dt / sSensitivity;
-  const float scaleY = sensitivityY * dt / sSensitivity;
-  std::lock_guard< std::mutex > lock(sPendingMutex);
-  sCameraPendingX += sx * yaw * scale;
-  sCameraPendingY -= sy * pitch * scaleY;
+ 
 }
 
 void SetGyroDrivesAim(bool drives) { sGyroDrivesAim = drives; }
@@ -525,198 +522,47 @@ void BeginTick() {
   sAppliedLastTick = false;
   sFrameX = sPendingX;
   sFrameY = sPendingY;
-  sStickFrameX = sStickPendingX;
-  sStickFrameY = sStickPendingY;
+  storedTravelx = sFrameX;
+  storedTravely = sFrameY;
   sPendingX = 0.f;
   sPendingY = 0.f;
-  sStickPendingX = 0.f;
-  sStickPendingY = 0.f;
-  sCameraFrameX = sCameraPendingX;
-  sCameraFrameY = sCameraPendingY;
-  sCameraPendingX = 0.f;
-  sCameraPendingY = 0.f;
 }
 
 bool UpdateAim(bool active, bool locked, float x, float y, float z, float dt, bool pointerLock,
-                bool pointerHold) {
-  ReadEnv();
-  sAppliedLastTick = false;
+               bool pointerHold) {
+                //taken from the AI, I'm tired boss
   if (PortRadial::Capturing()) {
     if (!PortRadial::TouchOwnsSelection())
       PortRadial::Transport().AddTravel(sFrameX - sStickFrameX, sFrameY - sStickFrameY);
     sFrameX = sFrameY = sStickFrameX = sStickFrameY = 0.f;
     sCameraFrameX = sCameraFrameY = 0.f;
-    sAiming = false;
     SetCapture(active && sEnabled);
-    // Freeze both pointer and edge-turn; retain initialized yaw/pitch (no presentation snap).
-    return sAim.Update(active, locked, x, y, z, 0.f, 0.f, sSensitivity, sInvertX, sInvertY);
-  }
-  if (std::isfinite(dt) && dt > 0.f) {
-    sLastTickDt = dt;
+    return !true;
   }
   if ((!sEnabled && !sStickEnabled && !sTouchEnabled.load()) || sUiActive) {
-    sAiming = false;
-    sPointerFree = false;
-    sLockFree = false;
-    sPointer.Center();
+
     SetCapture(false);
-    return false;
+    return true;
   }
-  // The touch source is on for a whole run but only owns the view while a finger is down (or a
-  // flick's hold is live). Without that check the idle overlay would own it: CPlayer would turn
-  // the body to the last drag's yaw every tick, pinning it so the C-stick and stick-free
-  // movement could no longer turn the player - so idle must read as `locked` below.
-  // Once a finger has aimed (or whenever mouse/stick aim is on) the aim stays the owner after
-  // the lift - handing the view back snapped the pitch to the free-look level.
-  const bool touchIdle = sTouchEnabled.load() && !sEnabled && !sStickEnabled &&
-                         !sTouchAimLatched.load() && !TouchAimActive();
-  // `locked` means something else owns the view (a lock-on, the morph ball, a cinematic): the
-  // aim tracks that direction and the caller must not turn the player. `touchIdle` is the same
-  // situation, so a drag that begins there does not snap the view either.
-  const bool held = locked || touchIdle;
-  const bool owns = active && !held;
-  sAiming = owns;
-  // Only mouse aim needs the pointer grabbed; twin-stick and touch leave the cursor alone.
-  // The grab has to survive a lock: a target lock (and a cinematic, and the morph ball) makes
-  // `locked` true, and releasing the grab then would stop the mouse buttons reaching the pad
-  // - `ReadMouseButtons` only reads them while the window is in relative mode - so the L that
-  // started the lock would look released on the next tick and the lock would drop again. The
-  // grab is the game's, not the free look's.
-  SetCapture((owns || locked) && sEnabled);
-  // MP1's Reset aim: under pointer aim recentre the pointer, otherwise look level (pitch 0; yaw
-  // stays); `both` does both either way.
-  if (const int reset = sResetAimRequest.exchange(0, std::memory_order_acq_rel); reset != 0) {
-    if (sPointerEnabled || reset == 2) {
-      sPointer.Center();
-    }
-    if ((!sPointerEnabled || reset == 2) && sAim.initialized) {
-      sAim.pitch = 0.f;
-    }
+  sResetAimRequest.exchange(0, std::memory_order_acq_rel);
+  sAiming = active && sEnabled;
+  if (sAiming &&!locked){
+    sAim.Synchronize(x, y, z);
   }
-  // Lock-on free aim (MP1 83ff2ecba, 1881b35d4): the lock owns the view and a pointer moves over
-  // it, pointer aim's or, without pointer aim, one for the lock only. It starts and ends a lock at
-  // the centre, where the target is. A touch source with no finger down re-centres it.
-  const bool lockFree = pointerLock && active && locked && !touchIdle;
-  if (lockFree != sLockFree) {
-    sPointer.Center();
-    sLockFree = lockFree;
-  }
-  // A held pointer stays where the lock found it, and neither moves nor turns the view.
-  const bool pointerHeld = (active && locked && !lockFree && pointerHold && sPointerEnabled && !touchIdle) ||
-                           (sDebugHold && sPointerEnabled && !lockFree && !touchIdle);
-  if (sPointerEnabled || lockFree) {
-    // MP1's pointer path: the travel moves the pointer, not the view. A lock (or anything that
-    // stops free look) re-centres it (except under lock-on free aim), so lock-on, scan and grapple
-    // still aim through the centre.
-    // With the gyro driving the pointer, the stick turns the camera as it does without pointer
-    // aim (MP1 4b8117d16).
-    // A lock leaves the view nothing to turn, so the stick moves the pointer too.
-    const bool stickTurns = sGyroDrivesAim && !lockFree;
-    const bool moves = (owns || lockFree) && !(sDebugHold && !lockFree);
-    if (moves) {
-      float sx = 0.f, sy = 0.f;
-      PointerAimScale(sx, sy);
-      if (stickTurns) {
-        sPointer.Move((sFrameX - sStickFrameX) * sx, (sFrameY - sStickFrameY) * sy);
-      } else {
-        sPointer.Move(sFrameX * sx, sFrameY * sy);
-      }
-    } else if (!pointerHeld) {
-      sPointer.Center();
-    }
-    // The view turns only by the gyro's camera travel (zero unless it also turns the camera),
-    // and the stick's when it turns the camera.
-    const float cameraX = sCameraFrameX + (stickTurns ? sStickFrameX : 0.f);
-    const float cameraY = sCameraFrameY + (stickTurns ? sStickFrameY : 0.f);
-    const bool applied = sAim.Update(active, held, x, y, z, owns ? cameraX : 0.f, owns ? cameraY : 0.f,
-                                     sSensitivity, sInvertX, sInvertY);
-    if (applied && owns && !sDebugHold) {
-      float dyaw = 0.f, dpitch = 0.f;
-      PortMouse::PointerAim::TurnAt(sPointer.x, sPointer.y, sPointerBox, sPointerTurnRate, dt,
-                                    dyaw, dpitch);
-      sAim.Turn(dyaw, dpitch);
-    }
-    sPointerFree = (applied && owns) || lockFree || pointerHeld;
-    if (!sPointerFree) {
-      sPointer.Center();
-    }
-    // The second update of a tick must not move the pointer by the same travel again.
-    if (applied || lockFree) {
-      sFrameX = sFrameY = sStickFrameX = sStickFrameY = 0.f;
-      sCameraFrameX = sCameraFrameY = 0.f;
-    }
-    sAppliedLastTick = applied && owns;
-    return applied && owns;
-  }
-  sPointerFree = false;
-  sLockFree = false;
-  // Without pointer aim the gyro's travel turns the view beside the mouse's, stick's and touch's.
-  const bool applied = sAim.Update(active, held, x, y, z, sFrameX + sCameraFrameX, sFrameY + sCameraFrameY,
-                                   sSensitivity, sInvertX, sInvertY);
-  if (applied) {
-    sFrameX = sFrameY = sStickFrameX = sStickFrameY = 0.f;
-    sCameraFrameX = sCameraFrameY = 0.f;
-  }
-  sAppliedLastTick = applied && owns;
-  return applied && owns;
+  SetCapture(active && sEnabled);
+  return sAiming && (!locked );;
 }
 
-bool PresentedAimDelta(float fraction, float& dyaw, float& dpitch) {
-  dyaw = dpitch = 0.f;
-  if (PortRadial::Capturing()) return false;
-  if (!sAppliedLastTick || !sAiming || !sAim.initialized || !std::isfinite(fraction) ||
-      fraction < 0.f) {
-    return false;
-  }
-  if (fraction > 1.f) {
-    fraction = 1.f;
-  }
-  float dx = 0.f, dy = 0.f, cx = 0.f, cy = 0.f;
-  {
-    std::lock_guard< std::mutex > lock(sPendingMutex);
-    dx = sPendingX - sStickPendingX * (1.f - fraction);
-    dy = sPendingY - sStickPendingY * (1.f - fraction);
-    cx = sCameraPendingX;
-    cy = sCameraPendingY;
-  }
-  // The aim the next tick would reach, through the same Update/Turn as UpdateAim.
-  PortMouse::AimState next = sAim;
-  if (sPointerEnabled) {
-    if (!sPointerFree) {
-      return false;
-    }
-    float sx = 0.f, sy = 0.f;
-    PointerAimScale(sx, sy);
-    PortMouse::PointerAim pointer = sPointer;
-    if (sGyroDrivesAim) {
-      // The stick turns the camera (UpdateAim's stickTurns): only its tick fraction shows.
-      const float stickX = dx - (sPendingX - sStickPendingX);
-      const float stickY = dy - (sPendingY - sStickPendingY);
-      pointer.Move((dx - stickX) * sx, (dy - stickY) * sy);
-      cx += stickX;
-      cy += stickY;
-    } else {
-      pointer.Move(dx * sx, dy * sy);
-    }
-    next.Update(true, false, 0.f, 0.f, 0.f, cx, cy, sSensitivity, sInvertX, sInvertY);
-    float turnYaw = 0.f, turnPitch = 0.f;
-    PortMouse::PointerAim::TurnAt(pointer.x, pointer.y, sPointerBox, sPointerTurnRate,
-                                  fraction * sLastTickDt, turnYaw, turnPitch);
-    next.Turn(turnYaw, turnPitch);
-  } else {
-    next.Update(true, false, 0.f, 0.f, 0.f, dx + cx, dy + cy, sSensitivity, sInvertX, sInvertY);
-  }
-  dyaw = static_cast< float >(std::remainder(double(next.yaw) - sAim.yaw, 2.0 * PortMouse::kPi));
-  dpitch = next.pitch - sAim.pitch;
-  return std::isfinite(dyaw) && std::isfinite(dpitch);
-}
+// Gonna ask where I need to actually wire in the reticle to the pointer instead of just
+// i dunno slapping it somewhere and hoping for the best
+// it's thinking, ugh this is using large amounts of electricity, it would be way more
+// green to ask the ai to port it itself, but then it would be "AI SLOP"
 
 void SetPointerAim(bool enabled, float box, float turnRate) {
+  //sneaky
+  sPointerEnabled = true;
   if (enabled != sPointerEnabled) {
-    // MP1's SetPointerAim: switching either way starts from the centre.
-    sPointer.Center();
-    sPointerFree = false;
-    sPointerEnabled = enabled;
+
   }
   if (std::isfinite(box)) {
     sPointerBox = box < 0.f ? 0.f : box > 0.99f ? 0.99f : box;
@@ -735,10 +581,12 @@ bool PointerAimPosition(float& x, float& y) {
   y = sPointer.y;
   return sPointerFree;
 }
+//DONE WITH RETICLE WIRING, NOW FOR THE HARD CAMERA STUFF
 
 void SetPointerAimPosition(float x, float y) {
-  sPointer.Center();
-  sPointer.Move(x, y);
+  sPointer.x=x;
+  sPointer.y=y;
+
 }
 
 void SetPointerAimHold(bool hold) { sDebugHold = hold; }
@@ -770,9 +618,9 @@ void SetAimAngles(float yawDeg, float pitchDeg) {
 void Reset() {
   sAim.Reset();
   sAiming = false;
+  //Forgot that I need the Cmgr UGH
   ClearPendingTravel();
   sPointer.Center();
-  sPointerFree = false;
   // A finger's state belongs to the aim being reset: a held spring must not re-open the view
   // the next frame, and a later down must not inherit a stale hold.
   sTouchAimDown = false;

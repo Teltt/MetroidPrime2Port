@@ -1,17 +1,22 @@
 #pragma once
-
 #include <cmath>
 #include <cstdint>
-
+class CPlayerReticle;
 namespace PortMouse {
 constexpr float kMaxPitch = 1.52f; // approximately 87 degrees, short of the pole
 constexpr float kPi = 3.14159265358979323846f;
-
+//It told me to place the struct inside its own memory which is really messed up, I'm placing
+// it here
+//now I need to look at where it wants me to wire in its tick function lol
+//I'm really not looking forward to merging Godot's spring arm my camera code
+// all while trying to port it to this, that's going to be a right headache
+extern CPlayerReticle sReticle; 
 // MP1's: mouse sensitivity on the Quake/Source/Apex scale (0.022 degrees a count per unit).
 constexpr double kSourceRadiansPerUnit = 0.022 * 3.14159265358979323846 / 180.0;
 inline float SourceFromRadians(float radiansPerCount) {
   return float(radiansPerCount / kSourceRadiansPerUnit);
 }
+// hold on I need the restroom
 inline float RadiansFromSource(float source) { return float(source * kSourceRadiansPerUnit); }
 // Fixed stick travel scale (the existing mouse default), independent of the mouse slider.
 // MP1 22b2c9255 / cbb69b962: convert before mixing with mouse/touch/gyro counts.
@@ -53,7 +58,7 @@ inline float AxisForce(float input, float velocity, float maxSpeed, float fricti
   const float fraction = (desired - velocity) / maxSpeed;
   return (fraction < -1.f ? -1.f : fraction > 1.f ? 1.f : fraction) * acceleration;
 }
-
+bool AimTravel(float& dx, float& dy);
 // Apply the forward force law once along the movement vector, not once per
 // component: its friction-compensation term is nonlinear in the input.
 inline Planar MovementForce(Planar input, Planar velocity, float maxSpeed, float friction,
@@ -107,19 +112,14 @@ struct AimState {
     if (!initialized || locked) return false;
     if (!std::isfinite(dx) || !std::isfinite(dy) ||
         !std::isfinite(sensitivity) || sensitivity <= 0.f) return true;
-    // SDL motion is right/down positive; world +pitch looks upward.
-    const double nextYaw = yaw + double(dx) * sensitivity * (invertX ? 1.0 : -1.0);
-    const double nextPitch = pitch + double(dy) * sensitivity * (invertY ? 1.0 : -1.0);
-    yaw = static_cast<float>(std::remainder(nextYaw, 2.0 * kPi));
-    pitch = ClampPitch(nextPitch);
+
     return true;
   }
 
   // A direct turn in radians (world yaw +left, pitch +up), as pointer aim's edge turn makes.
   void Turn(float dyaw, float dpitch) {
     if (!initialized || !std::isfinite(dyaw) || !std::isfinite(dpitch)) return;
-    yaw = static_cast<float>(std::remainder(double(yaw) + dyaw, 2.0 * kPi));
-    pitch = ClampPitch(double(pitch) + dpitch);
+
   }
 
 private:
@@ -310,12 +310,7 @@ void RequestResetAim(bool both);
 // Latches the pending travel for the tick about to run (MP1's per-tick latch): called beside
 // PortTiming::BeginTick in CMain, so a frame that runs no tick (the cap off) loses nothing.
 void BeginTick();
-// MP1's PresentedAimDelta (look input per frame): the turn, in radians (world yaw +left, pitch
-// +up), that the travel not yet taken by a tick adds to the aim the last tick applied. Mouse,
-// touch and gyro travel shows fully; the stick's share shows `fraction` of it, as the next tick
-// would integrate it (MP1's issue #128 lag), and pointer aim's edge turn runs `fraction` of a
-// tick from the presented pointer. False when the last tick did not apply the aim.
-bool PresentedAimDelta(float fraction, float& dyaw, float& dpitch);
+
 // Called every tick, from CPlayer::UpdateMouseAim. `active` means a pointer source may own the
 // aim right now (first person, not morphed, not in a cinematic, not locked on); `locked` keeps
 // the aim glued to the camera direction (x, y, z) instead of turning the player under it.

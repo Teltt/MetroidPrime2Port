@@ -3,6 +3,7 @@
 
 #include "types.h"
 
+#include "Kyoto/Math/CMath.hpp"
 #include "Kyoto/Math/CVector3f.hpp"
 #include "rstl/construct.hpp"
 
@@ -12,6 +13,7 @@ class CInputStream;
 class CMatrix3f;
 class CRelAngle;
 class CUnitVector3f;
+class CQuaternion;
 
 class CTransform4f {
 public:
@@ -41,6 +43,8 @@ public:
   const CVector3f GetForward() const { return CVector3f(m01, m11, m21); }
   CVector3f GetUp() const { return CVector3f(m02, m12, m22); }
   ConstMtxPtr GetCStyleMatrix() const { return reinterpret_cast< ConstMtxPtr >(this); }
+  void set_quaternion(const CQuaternion &p_quaternion);
+
 
   CMatrix3f BuildMatrix3f() const;
   const float Get00() const { return m00; }
@@ -73,7 +77,125 @@ public:
     m12 = col.GetY();
     m22 = col.GetZ();
   }
+/**************************************************************************/
+/*  basis.cpp                                                             */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+  CVector3f get_euler() const {
+	// This epsilon value results in angles within a +/- 0.04 degree range being simplified/truncated.
+	// Based on testing, this is the largest the epsilon can be without the angle truncation becoming
+	// visually noticeable.
+	const float epsilon = 0.00000025;
 
+			CVector3f euler;
+
+			float m12 = -Get21();
+
+			if (m12 < (1 - epsilon)) {
+				if (m12 > -(1 - epsilon)) {
+					// is this a pure X rotation?
+					if (Get10() == 0 && Get01() == 0 && Get02() == 0 && Get20() == 0 && Get00() == 1) {
+						euler.SetX( std::atan2(-m12, Get22()));
+						euler.SetY(0);
+						euler.SetZ(0);
+					} else {
+						euler.SetX( std::asin(-m12));
+						euler.SetY(std::atan2(-Get01(), Get11()));
+						euler.SetZ(std::atan2(Get20(), Get22()));
+					}
+				} else { // m12 == -1
+					euler.SetX(M_PIF * 0.5f);
+					euler.SetY(std::atan2(Get02(), Get00()));
+					euler.SetZ(0);
+				}
+			} else { // m12 == 1
+				euler.SetX(-M_PIF * 0.5f);
+				euler.SetY(-std::atan2(Get02(), Get00()));
+				euler.SetZ(0);
+			}
+
+			return euler;
+
+	return CVector3f::Zero();
+}
+
+void set_euler(const CVector3f &p_euler) {
+	float c, s;
+
+	c = CMath::SlowCosineR(p_euler.GetX());
+	s = CMath::SlowSineR(p_euler.GetX());
+	CTransform4f xmat(1, 0, 0,0, 0, c,-s,0, 0, s, c,0);
+
+	c = CMath::SlowCosineR(p_euler.GetY());
+	s = CMath::SlowSineR(p_euler.GetY());
+	CTransform4f ymat(c,-s, 0,0, s, c, 0,0, 0, 0, 1,0);
+
+	c = CMath::SlowCosineR(p_euler.GetZ());
+	s = CMath::SlowSineR(p_euler.GetZ());
+	CTransform4f zmat(c, 0,-s,0, 0, 1, 0,0, s, 0, c,0);
+  SetRotation(ymat * xmat * zmat);
+		
+}
+  void orthonormalize() {
+
+    CVector3f x = GetColumn(kDX);
+    CVector3f y = GetColumn(kDY);
+    CVector3f z = GetColumn(kDZ);
+
+    x.Normalize();
+    y = (y - x * (CVector3f::Dot(x,y)));
+    y.Normalize();
+    z = (z - x * (CVector3f::Dot(x,z)) - y * (CVector3f::Dot(y,z)));
+    z.Normalize();
+
+    SetColumn(kDX, x);
+    SetColumn(kDY, y);
+    SetColumn(kDZ, z);
+  }
+  float determinant() const {
+	return Get00() * (Get11() * Get22() - Get21() * Get12()) -
+			Get10() * (Get01() * Get22() - Get21() * Get02()) +
+			Get20() * (Get01() * Get12() - Get11() * Get02());
+  }
+  CVector3f get_euler_normalized() const {
+	// Assumes that the matrix can be decomposed into a proper rotation and scaling matrix as M = R.S,
+	// and returns the Euler angles corresponding to the rotation part, complementing get_scale().
+	// See the comment in get_scale() for further information.
+  CTransform4f m = this->GetRotation();
+	m.orthonormalize();
+	float det = m.determinant();
+	if (det < 0) {
+		// Ensure that the determinant is 1, such that result is a proper rotation matrix which can be represented by Euler angles.
+		m=m.Scale(CVector3f(-1, -1, -1));
+	}
+
+	return m.get_euler();
+}
   const CVector3f GetColumn(EDimY dim) const { return CVector3f(m01, m11, m21); }
   const CVector3f GetColumn(EDimZ dim) const { return CVector3f(m02, m12, m22); }
   CVector3f GetColumn(int column) const {

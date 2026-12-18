@@ -39,8 +39,13 @@ bool CBallCamera::TransitionFromMorphBallState(CStateManager& mgr) {
                                 ->GetScanObjectIndicatorPosition(mgr);
   mFromBallTransition->mLookPos = lookPos;
   mFromBallTransition->mPlayerXf = playerXf;
-
-  const CVector3f eyePos = GetPlayer(mgr).GetEyePosition();
+  CCameraManager& cameraManager = CameraManager(mgr);
+  cameraManager.FirstPersonCamera()->Reset(GetTransform(), mgr);
+  cameraManager.FirstPersonCamera()->springArm.process_spring(mgr);
+  cameraManager.FirstPersonCamera()->SetTransform(
+    cameraManager.FirstPersonCamera()->springArm.child_transform
+  );
+  const CVector3f eyePos = cameraManager.FirstPersonCamera()->GetTranslation();
   const CVector3f cameraPos = cameraXf.GetTranslation();
 
   const float lookDistance = (lookPos - cameraPos).Magnitude();
@@ -75,7 +80,12 @@ bool CBallCamera::UpdateTransitionFromBallCamera(CStateManager& mgr) {
   const CVector3f oldPosition = GetTranslation();
   const CPlayer& player = GetPlayer(mgr);
   const float factor = player.GetMorphBallTransitionFactor();
-  const CVector3f eyePos = player.GetEyePosition();
+  CCameraManager& cameraManager = CameraManager(mgr);
+  cameraManager.FirstPersonCamera()->springArm.process_spring(mgr);
+  cameraManager.FirstPersonCamera()->SetTransform(
+    cameraManager.FirstPersonCamera()->springArm.child_transform
+  );
+  const CVector3f eyePos = cameraManager.FirstPersonCamera()->GetTranslation();
   const CVector3f translationDelta =
       player.GetTranslation() - mFromBallTransition->mPlayerXf.GetTranslation();
   mFromBallTransition->mSpline.Translate(translationDelta);
@@ -98,7 +108,6 @@ bool CBallCamera::UpdateTransitionFromBallCamera(CStateManager& mgr) {
   CVector3f horizontalDelta = eyePos - position;
   horizontalDelta.SetZ(0.f);
   const float horizontalDistance = horizontalDelta.Magnitude();
-  CCameraManager& cameraManager = CameraManager(mgr);
   if (horizontalDistance > 0.0011920929f) {
     const CVector3f lookDelta = mFromBallTransition->mLookPos - eyePos;
     const float lookFactor = CMath::Clamp(0.f, 1.f - 2.f * factor, 1.f);
@@ -108,7 +117,6 @@ bool CBallCamera::UpdateTransitionFromBallCamera(CStateManager& mgr) {
     SetTransform(cameraManager.FirstPersonCamera()->GetTransform());
     SetTranslation(position);
   }
-  cameraManager.FirstPersonCamera()->Reset(GetTransform(), mgr);
   mFromBallTransition->mPlayerXf = player.GetTransform();
 
   if (CVector3f(eyePos - GetTranslation()).Magnitude() > 0.5f) {
@@ -183,7 +191,12 @@ bool CBallCamera::UpdateTransitionToBallCamera(float dt, CStateManager& mgr) {
   const CVector3f oldPosition = GetTranslation();
   const CPlayer& player = GetPlayer(mgr);
   const float factor = player.GetMorphBallTransitionFactor();
-  const CVector3f eyePos = player.GetEyePosition();
+  CCameraManager& cameraManager = CameraManager(mgr);
+  cameraManager.FirstPersonCamera()->springArm.process_spring(mgr);
+  cameraManager.FirstPersonCamera()->SetTransform(
+    cameraManager.FirstPersonCamera()->springArm.child_transform
+  );
+  const CVector3f eyePos = cameraManager.FirstPersonCamera()->GetTranslation();
   const CVector3f translationDelta =
       player.GetTranslation() - mToBallTransition->mPlayerXf.GetTranslation();
   mToBallTransition->mSpline.Translate(translationDelta);

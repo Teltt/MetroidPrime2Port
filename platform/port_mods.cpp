@@ -200,6 +200,24 @@ std::vector<std::pair<int32_t, std::string>> DiscPaks() {
   return detail::DiscPaks(port::entry::IsTrilogy(port::entry::CurrentDiscVersion()));
 }
 
+// A resource under a folder named like a PAK ("Metroid3.pak/1A2B3C4D.ANIM", any case) is added to
+// that PAK when it lacks the resource (see port_mods.h). The file name of the PAK, lower case; empty
+// when no folder on the way is named like one.
+static std::string PakScope(const std::string& relative) {
+  size_t start = 0;
+  while (true) {
+    const size_t slash = relative.find('/', start);
+    if (slash == std::string::npos) {
+      return {};
+    }
+    const std::string part = Lower(relative.substr(start, slash - start));
+    if (part.size() > 4 && EndsWith(part, ".pak")) {
+      return part;
+    }
+    start = slash + 1;
+  }
+}
+
 std::string Folder(const std::string& userPath) {
   std::string dir;
   if (const char* env = std::getenv("MP2_MODS"); env != nullptr && env[0] != '\0') {
@@ -303,7 +321,7 @@ void Initialize(const std::string& userPath) {
           Message(info.name + ": " + relative + " is empty; ignored");
           continue;
         }
-        loose[{type, id}] = {type, id, PathString(file), size, info.name};
+        loose[{type, id}] = {type, id, PathString(file), size, info.name, PakScope(relative)};
         looseMod[{type, id}] = modIndex;
         continue;
       }
@@ -368,10 +386,22 @@ void Initialize(const std::string& userPath) {
           used.insert(found->first);
         }
       }
-      if (take.empty()) {
+      // Resources a mod puts under this PAK's name that the PAK does not hold are added to it.
+      std::vector<const LooseResource*> add;
+      {
+        const std::string pakName = Lower(path.substr(path.find_last_of('/') + 1));
+        for (const auto& [key, resource] : loose) {
+          if (resource.pak.empty() || resource.pak != pakName || taken.count(key) != 0) {
+            continue;
+          }
+          add.push_back(&resource);
+          used.insert(key);
+        }
+      }
+      if (take.empty() && add.empty()) {
         continue;
       }
-      auto file = std::make_shared<VirtualFile>(PatchPak(header, table, size, take, hostPath));
+      auto file = std::make_shared<VirtualFile>(PatchPak(header, table, size, take, hostPath, add));
       if (file->size == 0 || file->size >= 0xFFFFFFE0u) {
         Message("cannot patch " + path);
         continue;
@@ -387,7 +417,7 @@ void Initialize(const std::string& userPath) {
       if (used.count(key) != 0) {
         ++sStatus.mods[looseMod[key]].resources;
       } else {
-        Message(resource.mod + ": " + PathString(PathFromString(resource.hostPath).filename()) + " is in no PAK; ignored");
+        Message(resource.mod + ": " + PathString(PathFromString(resource.hostPath).filename()) + " is in no PAK; ignored (put it under a folder named like a PAK, e.g. Metroid3.pak/, to add it)");
       }
     }
   }

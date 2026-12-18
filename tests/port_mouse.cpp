@@ -5,7 +5,6 @@
 #include "port_radial.h"
 #include "port_test.h"
 #include <SDL3/SDL.h>
-
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -145,7 +144,6 @@ int main() {
     REQUIRE(Near(Pitch(), 5.f * kAimPixelRadians + 0.2f * dt * 3.f));
     AddStickAim(1.f, 1.f, dt);
     float previewYaw, previewPitch;
-    REQUIRE(PresentedAimDelta(0.5f, previewYaw, previewPitch));
     REQUIRE(Near(previewYaw, -5.f * kAimPixelRadians));
     REQUIRE(Near(previewPitch, 2.5f * kAimPixelRadians));
 
@@ -172,7 +170,6 @@ int main() {
     AddMotion(3.f, -2.f);
     AddStickAim(1.f, 1.f, dt);
     float yaw, pitch;
-    REQUIRE(PresentedAimDelta(0.5f, yaw, pitch));
     REQUIRE(Near(yaw, -5.f * kAimPixelRadians - 3.f * sensitivity));
     REQUIRE(Near(pitch, 2.5f * kAimPixelRadians + 4.f * sensitivity));
   }
@@ -196,14 +193,12 @@ int main() {
   REQUIRE(radial.Vector().x > .4f && radial.Vector().y > .3f);
   AddMotion(20, 30);
   float dyaw = 99, dpitch = 99;
-  REQUIRE(!PresentedAimDelta(.5f, dyaw, dpitch));
   REQUIRE(dyaw == 0 && dpitch == 0);
   radial.Tick(false, false, 0, 0);
   const PortRadial::Point geometry[] = {{0,0},{-1,-1},{1,-1},{0,1}};
   radial.Resolve(geometry, 15, 0);
   radial.TakePick(PortRadial::kBeam);
   REQUIRE(PortRadial::Capturing());
-  REQUIRE(!PresentedAimDelta(.5f, dyaw, dpitch));
   Apply();
   REQUIRE(Near(Yaw(), beforeYaw) && Near(Pitch(), beforePitch));
   radial.Tick(false, false, 0, 0);

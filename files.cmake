@@ -1100,4 +1100,6 @@ list(APPEND MP_GAME_SOURCES
     src/MetroidPrime/PortSkipFrontEnd.cpp
     src/MetroidPrime/PortStateMachineBase.cpp
     src/MetroidPrime/PortTweakGlobals.cpp
+    src/MetroidPrime/Player/CPlayerReticle.cpp
+    src/MetroidPrime/Player/PortWallJumpProbe.cpp
 )

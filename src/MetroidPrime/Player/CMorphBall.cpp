@@ -540,7 +540,7 @@ int CMorphBall::GetScrewAttackGroundedFrames() const { return mScrewAttackGround
 
 bool CMorphBall::InScrewAttackMode() const {
   return mBallState == kBS_ScrewAttack || mBallState == kBS_ScrewAttackWallJump ||
-         mBallState == kBS_ScrewAttackRecovery;
+         mBallState == kBS_ScrewAttackRecovery || mPlayer.shinesparkState == CPlayer::kShSp_Sparking;
 }
 
 bool CMorphBall::IsProjectile() const { return mBallState == kBS_Projectile; }

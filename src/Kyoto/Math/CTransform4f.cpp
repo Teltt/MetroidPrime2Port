@@ -4,6 +4,7 @@
 #include "Kyoto/Math/CRelAngle.hpp"
 #include "Kyoto/Math/CUnitVector3f.hpp"
 #include "Kyoto/Streams/CInputStream.hpp"
+#include "Kyoto/Math/CQuaternion.hpp"
 
 const CTransform4f CTransform4f::sIdentity(1.f, 0.f, 0.f, 0.f, //
                                            0.f, 1.f, 0.f, 0.f, //
@@ -188,7 +189,9 @@ void CTransform4f::Orthonormalize() {
   m12 = zNorm.GetY();
   m22 = zNorm.GetZ();
 }
-
+void CTransform4f::set_quaternion(const CQuaternion &p_quaternion) {
+  SetRotation(p_quaternion.BuildTransform4f());
+}
 CTransform4f::CTransform4f(CInputStream& in)
 : m00(in.ReadFloat())
 , m01(in.ReadFloat())

@@ -141,17 +141,31 @@ std::string FourCCString(uint32_t type) {
 }
 
 VirtualFile PatchPak(const std::vector<uint8_t>& header, const PakTable& table, uint64_t originalSize,
-                     const std::vector<const LooseResource*>& loose, const std::string& sourceHost) {
+                     const std::vector<const LooseResource*>& loose, const std::string& sourceHost,
+                     const std::vector<const LooseResource*>& added) {
   VirtualFile file;
   if (header.size() < table.headerEnd || originalSize < table.headerEnd) {
     return file;
   }
-  // memory[0] is the header, patched below.
+  std::vector<const LooseResource*> adds;
+  for (const LooseResource* resource : added) {
+    if (resource != nullptr && resource->hostSize > 0 && resource->hostSize < 0xFFFFFFE0u) {
+      adds.push_back(resource);
+    }
+  }
+  // New entries sit right after the old table; the data after it moves down by `shift`.
+  const uint64_t shift = RoundUp32(uint64_t(adds.size()) * 20);
+  const size_t countAt = table.headerEnd - table.resources.size() * 20 - 4;
+  if (!adds.empty() && (table.headerEnd < table.resources.size() * 20 + 4 || originalSize + shift >= 0xFFFFFFE0u)) {
+    return file;
+  }
+  // memory[0] is the header (and room for the new entries), patched below.
   file.memory.emplace_back(header.begin(), header.begin() + table.headerEnd);
-  file.segments.push_back({Segment::kMemory, 0, table.headerEnd, 0});
+  file.memory[0].resize(table.headerEnd + shift, 0);
+  file.segments.push_back({Segment::kMemory, 0, table.headerEnd + shift, 0});
 
   Segment original;
-  original.start = table.headerEnd;
+  original.start = table.headerEnd + shift;
   original.length = originalSize - table.headerEnd;
   original.sourceOffset = table.headerEnd;
   if (!sourceHost.empty()) {
@@ -164,10 +178,17 @@ VirtualFile PatchPak(const std::vector<uint8_t>& header, const PakTable& table, 
   if (original.length > 0) {
     file.segments.push_back(original);
   }
-  uint64_t end = RoundUp32(originalSize);
-  if (end > originalSize) {
-    file.memory.emplace_back(end - originalSize, uint8_t(0));
-    file.segments.push_back({Segment::kMemory, originalSize, end - originalSize, file.memory.size() - 1});
+  const uint64_t shiftedEnd = originalSize + shift;
+  uint64_t end = RoundUp32(shiftedEnd);
+  if (end > shiftedEnd) {
+    file.memory.emplace_back(end - shiftedEnd, uint8_t(0));
+    file.segments.push_back({Segment::kMemory, shiftedEnd, end - shiftedEnd, file.memory.size() - 1});
+  }
+  if (shift > 0) {
+    for (const PakResource& entry : table.resources) {
+      WriteBE32(file.memory[0].data() + entry.entryOffset + 16, uint32_t(uint64_t(entry.offset) + shift));
+    }
+    WriteBE32(file.memory[0].data() + countAt, uint32_t(table.resources.size() + adds.size()));
   }
   for (const LooseResource* resource : loose) {
     const uint64_t length = RoundUp32(resource->hostSize);
@@ -188,6 +209,24 @@ VirtualFile PatchPak(const std::vector<uint8_t>& header, const PakTable& table, 
     if (!used) {
       continue;
     }
+    Segment appended;
+    appended.kind = Segment::kHost;
+    appended.start = end;
+    appended.length = length;
+    appended.hostPath = resource->hostPath;
+    appended.hostSize = resource->hostSize;
+    file.segments.push_back(appended);
+    end += length;
+  }
+  for (size_t i = 0; i < adds.size(); ++i) {
+    const LooseResource* resource = adds[i];
+    const uint64_t length = RoundUp32(resource->hostSize);
+    uint8_t* bytes = file.memory[0].data() + table.headerEnd + i * 20;
+    WriteBE32(bytes, 0);
+    WriteBE32(bytes + 4, resource->type);
+    WriteBE32(bytes + 8, resource->id);
+    WriteBE32(bytes + 12, uint32_t(length));
+    WriteBE32(bytes + 16, uint32_t(end));
     Segment appended;
     appended.kind = Segment::kHost;
     appended.start = end;

@@ -1,4 +1,6 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
+#include "Kyoto/Math/CTransform4f.hpp"
+#include "Kyoto/Math/CVector3f.hpp"
 #include "MetroidPrime/Player/CPlayerRagDoll.hpp"
 
 #include "Collision/CCollidableAABox.hpp"
@@ -32,6 +34,7 @@
 #include "MetroidPrime/CFluidPlaneCPU.hpp"
 #include "MetroidPrime/CFluidPlaneManager.hpp"
 #include "MetroidPrime/CGameCollision.hpp"
+#include "MetroidPrime/Enemies/CPatterned.hpp"
 #include "MetroidPrime/CHintManager.hpp"
 #include "MetroidPrime/CPlayerHintManager.hpp"
 #include "MetroidPrime/CRumbleManager.hpp"
@@ -1357,10 +1360,20 @@ void CPlayer::UpdatePlayerDrawFlags(CStateManager& mgr) {
   } else if (alpha != 1.f && GetPlayerIndex() == mgr.GetCurrentRenderPlayer()->GetPlayerIndex()) {
     const CModelFlags flags = CModelFlags::AlphaBlended(alpha);
     mPlayerDrawFlags = CModelFlags(flags, flags.GetOtherFlags() | CModelFlags::kF_DrawNormal);
-  } else {
+  }  else {
     mPlayerDrawFlags = CModelFlags::Normal();
   }
+if (isBoosting){
+    const float pulse = (1.f + CMath::FastSinR(M_PIF*5.0f * CGraphics::GetSecondsMod900()))*0.5f;
+ mPlayerDrawFlags = CModelFlags(CModelFlags::kT_Two,
+                                     CColor::Lerp(CColor::Black(), CColor(0.1f, 0.5f, 0.1f), pulse));
+  }
+  if (shinesparkState != kShSp_Idle){
+    float pulse = (1.f + CMath::FastSinR(M_PIF*10.0f * CGraphics::GetSecondsMod900()))*0.5f;
+ mPlayerDrawFlags = CModelFlags(CModelFlags::kT_Two,
+                                     CColor::Lerp(CColor::Black(), CColor(0.3f, 0.0f, 0.3f), pulse));
 
+  }
   SetModelFlags(mPlayerDrawFlags);
   if (mgr.GetPlayerState()->GetActiveVisor(mgr) == CPlayerState::kPV_Dark) {
     mModelDepthUpdateEnabled = false;
@@ -1635,6 +1648,144 @@ ushort CPlayer::GetMaterialSoundUnderPlayer(CStateManager& mgr, const ushort* ta
     ret = SfxIdFromMaterial(result.GetMaterial(), table, length, defId);
   }
   return ret;
+}
+static EMaterialTypes ScrewAttackWallFloorMaterial = kMT_NoStepLogic;
+static inline CMaterialList GetCollisionMaterials(const CCollisionInfoList& list) {
+  CMaterialList materials;
+  for (const CCollisionInfo* info = list.Begin(); info != list.End(); ++info) {
+    materials.Add(info->GetMaterialLeft());
+  }
+  return materials;
+}
+// AI-GENERATED (Claude)
+//I wish there was a way to get this from the engine that wasn't super complex
+
+struct SNearbyWall {
+  CVector3f mNormal;  
+  CVector3f mPoint;   
+  float mDistance;    
+  TUniqueId mActorId; 
+};
+typedef rstl::reserved_vector< SNearbyWall, 16 > TNearbyWalls;
+
+static void AddNearbyWalls(TNearbyWalls& walls, const CCollisionInfoList& hits,
+                           const TUniqueId& actorId, const CVector3f& origin,
+                           float maxAbsNormalZ) {
+  for (int i = 0; i < hits.GetCount(); ++i) {
+    const CVector3f& normal = hits[i].GetNormalLeft();
+    if (CMath::AbsF(normal.GetZ()) > maxAbsNormalZ) {
+      continue;
+    }
+    CVector3f flat(normal.GetX(), normal.GetY(), 0.f);
+    if (!flat.CanBeNormalized()) {
+      continue;
+    }
+    flat.Normalize();
+
+    const CVector3f& point = hits[i].GetPoint();
+    const SNearbyWall wall = {
+        flat, point,
+        CVector3f(point.GetX() - origin.GetX(), point.GetY() - origin.GetY(), 0.f).Magnitude(),
+        actorId};
+
+    bool merged = false;
+    for (int j = 0; j < walls.size(); ++j) {
+      if (walls[j].mActorId == actorId && CVector3f::Dot(walls[j].mNormal, flat) > 0.95f) {
+        if (wall.mDistance < walls[j].mDistance) {
+          walls[j] = wall;
+        }
+        merged = true;
+        break;
+      }
+    }
+    if (!merged && walls.size() < 16) {
+      walls.push_back(wall);
+    }
+  }
+}
+
+[[maybe_unused]] static TNearbyWalls FindNearbyWalls(const CPlayer& player, const CStateManager& mgr,
+                                                    float reach, float maxAbsNormalZ = 0.5f,
+                                                    float ignoreBelow = 0.3f) {
+  TNearbyWalls walls;
+  const CAABox box = player.GetBoundingBox();
+  const CVector3f probeMin(box.GetMinPoint().GetX() - reach, box.GetMinPoint().GetY() - reach,
+                           box.GetMinPoint().GetZ() + ignoreBelow);
+  const CVector3f probeMax(box.GetMaxPoint().GetX() + reach, box.GetMaxPoint().GetY() + reach,
+                           box.GetMaxPoint().GetZ());
+  if (probeMin.GetZ() >= probeMax.GetZ()) {
+    return walls;
+  }
+
+  const CCollidableAABox probe(CAABox(probeMin, probeMax), CMaterialList(kMT_Player, kMT_Solid));
+  const CVector3f origin = player.GetTranslation();
+
+  // World geometry.
+  CCollisionInfoList staticHits;
+  if (CGameCollision::DetectStaticCollision(mgr, probe, CTransform4f::Identity(),
+                                            player.GetMaterialFilter(), staticHits)) {
+    AddNearbyWalls(walls, staticHits, kInvalidUniqueId, origin, maxAbsNormalZ);
+  }
+
+  // Dynamic actors: platforms, doors and other solid movers, but no enemies or organic things.
+  rstl::reserved_vector< TUniqueId, 1024 > nearList;
+  mgr.BuildColliderList(nearList, player, probe.CalculateAABox(CTransform4f::Identity()));
+  for (const TUniqueId* id = nearList.begin(); id != nearList.end(); ++id) {
+    const CEntity* entity = mgr.GetObjectById(*id);
+    const CPhysicsActor* actor = TCastToConstPtr< CPhysicsActor >(entity);
+    if (actor == nullptr || actor == &player || !actor->GetActive() ||
+        actor->GetCollisionPrimitive() == nullptr) {
+      continue;
+    }
+    if (TCastToConstPtr< CPatterned >(entity) || TCastToConstPtr< CPlayer >(entity)) {
+      continue;
+    }
+    const CMaterialList& materials = actor->GetMaterialList();
+    if (!materials.HasMaterial(kMT_Solid) || materials.HasMaterial(kMT_Organic) ||
+        materials.HasMaterial(kMT_Character)) {
+      continue;
+    }
+    CCollisionInfoList actorHits;
+    if (CGameCollision::DetectDynamicCollision(probe, CTransform4f::Identity(), *actor,
+                                               actorHits)) {
+      AddNearbyWalls(walls, actorHits, actor->GetUniqueId(), origin, maxAbsNormalZ);
+    }
+  }
+
+  for (int i = 1; i < walls.size(); ++i) { // insertion sort, nearest first
+    const SNearbyWall key = walls[i];
+    int j = i - 1;
+    while (j >= 0 && walls[j].mDistance > key.mDistance) {
+      walls[j + 1] = walls[j];
+      --j;
+    }
+    walls[j + 1] = key;
+  }
+  return walls;
+}
+
+void CPlayer::SetWallInfo(CStateManager& mgr,bool vertical) {
+
+
+  const TNearbyWalls walls = FindNearbyWalls(*this, mgr, 0.2f);
+  CVector3f normal = CVector3f::Zero();
+  for (int i = 0; i < walls.size(); ++i) {
+    normal += walls[i].mNormal;
+  }
+  normal.Normalize();
+    CVector3f normal2 = normal;
+    if (vertical){
+      CVector3f::ProjectPlane(normal,CVector3f::Up()).AsNormalizedSafe();
+    }
+    if (CVector3f::Dot(normal,normal2) > 0.4f) {
+      
+        
+        wallInfo.hit = 0.25f;
+        wallInfo.norm = wallInfo.norm*0.25f;
+        wallInfo.norm += normal2;
+        wallInfo.norm = wallInfo.norm.AsNormalizedSafe();
+        
+  }
 }
 
 CPlayer::CVisorSteam::CVisorSteam(float targetAlpha, float alphaInDuration, float alphaOutDuration,
@@ -2196,7 +2347,7 @@ void CPlayer::AcceptScriptMsg(CStateManager& mgr, const CScriptMsg& msg) {
     if (!mgr.IsMultiplayer()) {
       mVariaSuitVulnerability = CDamageVulnerability(mVariaSuitVulnerability, &areaLightImmunity, 1,
                                                      CDamageVulnerability::kOF_Normal);
-      mBodyController->SetAnimationChangeDisabled(true);
+      mBodyController->SetAnimationChangeDisabled(false);
     } else {
       AddMaterial(kMT_SeekerTarget, mgr);
       mBodyController->SetAnimationChangeDisabled(false);
@@ -2281,7 +2432,13 @@ void CPlayer::Think(float dt, CStateManager& mgr) {
   if (mInvulnerabilityTimer > 0.f) {
     mInvulnerabilityTimer -= dt;
   }
-
+  wallInfo.hit -= dt;
+  if(wallInfo.hit <= 0.0f){
+  wallInfo = WallInfo();
+  }
+  if (mMorphBallState == kMS_Unmorphed) {
+    SetWallInfo(mgr,true);
+  }
 #ifdef TARGET_PC
   // The mouse, or the twin stick, owns the body yaw while it is aiming. After ProcessInput,
   // whose stick turn would otherwise win the frame (see MouseAimAllowed).
@@ -2354,7 +2511,7 @@ void CPlayer::Think(float dt, CStateManager& mgr) {
   if (gUseSurfaceHack) {
     SetSurfaceRestraint(gSR_Hack);
   }
-
+ 
   if (mMorphBallState != kMS_Morphed) {
     if (fabsf(GetTransform().GetRight().GetZ()) > FLT_EPSILON ||
         fabsf(GetTransform().GetForward().GetZ()) > FLT_EPSILON) {
@@ -2370,6 +2527,7 @@ void CPlayer::Think(float dt, CStateManager& mgr) {
       SetTranslation(translation);
     }
   }
+  
   mLastVelocity = GetVelocityWR();
   mDarkSuitVulnerability.SetVulnerability(
       kWT_AreaDark, CWeaponTypeVulnerability(GetTweakPlayer()->GetDarkWorldDamageReduction(),
@@ -2999,12 +3157,13 @@ void CPlayer::UpdateMouseAim(CStateManager& mgr, float dt) {
   // the scan point under the pointer's window rather than the one at the centre (MP1 issue #190).
   const bool scanPointHold = mOrbitState == kOS_OrbitPoint &&
                              mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Scan;
-  if (!PortMouse::UpdateAim(true, !allowed, forward.GetX(), forward.GetY(), forward.GetZ(), dt,
+  if (!PortMouse::UpdateAim(true, !(allowed), forward.GetX(), forward.GetY(), forward.GetZ(), dt,
                             PortLockFreeAim(mgr), scanPointHold)) {
     return;
   }
+  float yawman = PortMouse::Yaw();
 
-  CTransform4f xf = CTransform4f::RotateZ(CRelAngle::FromRadians(PortMouse::Yaw()));
+  CTransform4f xf = CTransform4f::RotateZ(CRelAngle::FromRadians(yawman));
   xf.SetTranslation(GetTransform().GetTranslation());
   SetTransform(xf);
 }
@@ -3230,7 +3389,27 @@ void CPlayer::Render(const CStateManager& mgr) const {
   if (mTurretState == kTS_Active || mTurretState == kTS_Four || mTurretState == kTS_Entering) {
     return;
   }
+const bool isspinJumping = spinJump&&(mMovementState == NPlayer::kMS_ApplyJump ||
+                           mMovementState == NPlayer::kMS_Jump);
+                           
+    CTransform4f xf = GetTransform();
+    if (isspinJumping) {
+      CVector3f lookDirFlat = GetTransform().GetForward();
+      lookDirFlat.SetZ(0.f);
+      CVector3f v = stickWorld*GetVelocityWR().Magnitude()+GetVelocityWR();
+      v = v.Normalize(); 
+      v.SetZ(0.f);
+      if (v.Magnitude() > 0.05f){
+        lookDirFlat = v;
+      }
+      if (lookDirFlat.CanBeNormalized()) {
+        xf.SetRotation(CTransform4f::LookAt(CUnitVector3f(CVector3f::Zero()),
+                                          CUnitVector3f(lookDirFlat.AsNormalized())));
+      }
+    }
 
+    const CTransform4f realXf = GetTransform();
+    PortRawTransform() = xf; 
   const bool currentPlayer = mgr.GetCurrentRenderPlayer() == this;
   const bool screwAttack = mMorphBall->InScrewAttackMode();
   if ((IsMorphBallTransitioning() || !currentPlayer) && GetFrozenState() &&
@@ -3240,6 +3419,7 @@ void CPlayer::Render(const CStateManager& mgr) const {
   }
   RenderThirdPersonGrappleBeam(mgr);
   const rstl::pair< bool, CColor > hackedColor = GetHackedEffectColor();
+
 
   if (!currentPlayer) {
     if (!GetRenderParticleDatabaseInside()) {
@@ -3251,12 +3431,13 @@ void CPlayer::Render(const CStateManager& mgr) const {
       if (GetPointGeneratorParticles() && mKnockBackManager.IsBurnDeath()) {
         if (const CTexture* texture = mgr.GetActorModelParticles()->GetAshyTexture(*this)) {
           mgr.SetupParticleHook(*this);
+          CTransform4f xf = GetTransform();
           const float burnAlpha = mKnockBackManager.GetBurnDeathAlpha();
           const CColor color = mKnockBackManager.IsImploding()
                                    ? skImplosionColor.WithAlphaOf(burnAlpha)
                                : mKnockBackManager.IsLaggedBurnDeath() ? skLaggedBurnDeathColor
                                                                        : CColor::Black();
-          GetModelData()->DisintegrateDraw(mgr, GetTransform(), *texture, color, burnAlpha);
+          GetModelData()->DisintegrateDraw(mgr, xf, *texture, color, burnAlpha);
           normalRender = false;
           CSkinnedModel::ClearPointGeneratorFunc();
           mgr.GetActorModelParticles()->Render(mgr, *this);
@@ -3309,6 +3490,8 @@ void CPlayer::Render(const CStateManager& mgr) const {
         GetModelData()->GetAnimationData()->GetParticleDB().RenderSystemsToBeDrawnLast();
       }
       if (normalRender) {
+
+      PortRawTransform() = realXf;  
         return;
       }
     }
@@ -3322,12 +3505,14 @@ void CPlayer::Render(const CStateManager& mgr) const {
     }
   }
   // Port: the free and photo cameras show the body the first-person view leaves out (MP1 773191a7a).
-  if ((mCameraState == kCS_FirstPerson
+  if ((!true 
 #ifdef TARGET_PC
            && !PortFreeCam::ShowPlayer()
 #endif
        || !doRender) &&
       !mCameraManager->ShouldBypassInterpolationCamera()) {
+
+        PortRawTransform() = realXf;  
     return;
   }
 
@@ -3353,7 +3538,7 @@ void CPlayer::Render(const CStateManager& mgr) const {
 #ifdef TARGET_PC
       // Port: the free and photo cameras' body holds its cannon; single player only places it
       // during morph transitions, so put it on the gun locator here.
-      if (PortFreeCam::ShowPlayer() && !mgr.IsMultiplayer()) {
+      if (true ||(PortFreeCam::ShowPlayer() && !mgr.IsMultiplayer())) {
         mBallTransitionBeamModel->Render(
             mgr, GetTransform() * GetModelData()->GetScaledLocatorTransform(rstl::string_l(kGunLocator)),
             GetActorLights(), mPlayerDrawFlags.UseShaderSet(mTransitionBeamShader));
@@ -3510,6 +3695,8 @@ void CPlayer::Render(const CStateManager& mgr) const {
   if (destinationAlpha != -1) {
     gpRender->DisableDestinationAlpha();
   }
+
+  PortRawTransform() = realXf;  
 }
 
 void CPlayer::RenderGun(const CStateManager& mgr, const CVector3f& position) const {
@@ -3535,7 +3722,7 @@ void CPlayer::RenderGun(const CStateManager& mgr, const CVector3f& position) con
                             ? CModelFlags(GetModelFlags(), false, 0)
                             : CModelFlags::AlphaBlended(mGunAlpha);
 #ifdef TARGET_PC
-    if (!PortFreeCam::Active())
+    if ( false == true && !PortFreeCam::Active())
 #endif
     mGun->Render(mgr, position, flags);
   }
@@ -5001,14 +5188,12 @@ void CPlayer::EmitMultiplayerBeamParticles(CStateManager& mgr) {
 }
 
 void CPlayer::RenderMultiplayerBeamParticles(const CStateManager& mgr) const {
-  if (mgr.IsMultiplayer() && mgr.GetCurrentRenderPlayerIndex() != GetPlayerIndex()) {
-    if (mBeamParticles.get()) {
+  if (mBeamParticles.get()) {
       mBeamParticles->Render();
     }
     if (mBeamAuxParticles.get()) {
       mBeamAuxParticles->Render();
     }
-  }
 }
 
 CPlayerState::EBeamId CPlayer::GetCurrentBeam() const {

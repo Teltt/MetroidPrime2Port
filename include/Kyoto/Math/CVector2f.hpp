@@ -45,7 +45,7 @@ public:
     const float bY = b.GetY();
     return CVector2f(aX * negT + bX * t, aY * negT + bY * t);
   }
-
+  static CVector2f FromAngle(const float& angle);
   void PutTo(COutputStream& out) const {
     out.Put(mX);
     out.Put(mY);

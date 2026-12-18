@@ -189,7 +189,7 @@ static const float skBombUnderwaterRanges[2] = {2.f, 4.f};
 static const char* const skAudioGroupDependencies[3] = {"audio_groups_single_player_DGRP",
                                                         "audio_groups_front_end_DGRP",
                                                         "audio_groups_multi_player_DGRP"};
-static const char* const skSinglePlayerAnimController = "SinglePlayerAnimCtrl";
+static const char* const skSinglePlayerAnimController = "PlayerAnimCtrl";
 static const char* const skMultiplayerAnimController = "PlayerAnimCtrl";
 static const char* const skUnusedViewportTexture = "TXTR_Metroid2LogoSm";
 
@@ -2660,7 +2660,7 @@ void CStateManager::CreateStandardGameObjects() {
         IsMultiplayer() ? skMultiplayerAnimController : skSinglePlayerAnimController);
     const CAssetId stateMachine = animationController ? animationController->id : kInvalidAssetId;
     mPlayerStates[i] = mPlayerStateOwners[i].GetPtr();
-    int characterIndex = 3;
+    int characterIndex = 0;
     if (IsMultiplayer()) {
       characterIndex = 0;
     }
@@ -4490,7 +4490,7 @@ void CStateManager::Update(float inputDt, CArchitectureQueue& queue) {
 #endif
 
     for (int item = 0; item < CPlayerState::kIT_Max; ++item) {
-      for (uint player = 0; player < mNumPlayers; ++player) {
+      for (uint player = 0; player < 1; ++player) {
         const CPlayerState::EItemType type = static_cast< CPlayerState::EItemType >(item);
         CPlayerState::CPowerUp& powerUp = mPlayerStates[player]->PowerUp(type);
         if (powerUp.mTimeLeft > 0.f) {
@@ -4543,9 +4543,12 @@ void CStateManager::Update(float inputDt, CArchitectureQueue& queue) {
     UpdatePlayerLineOfSight(dt);
     ProcessPlayerInput();
     if (mGameState != kGS_SoftPaused) {
-      for (uint player = 0; player < mNumPlayers; ++player) {
+      for (uint player = 0; player < 1; ++player) {
         CGameCollision::Move(*this, *mPlayers[player], dt, nullptr);
       }
+      #ifdef TARGET_PC
+      //PortMouse::sReticle.PhysicsProcess(*this, dt);
+      #endif
     }
     UpdateSortedLists();
     if (!playerDead) {

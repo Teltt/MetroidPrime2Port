@@ -55,6 +55,8 @@ PORT_ONLY = [
     "src/MetroidPrime/PortStreamNewGameState.cpp",
     "src/MetroidPrime/PortTenthSyncStubs.cpp",
     "src/MetroidPrime/PortTweakGlobals.cpp",
+    "src/MetroidPrime/Player/CPlayerReticle.cpp",
+    "src/MetroidPrime/Player/PortWallJumpProbe.cpp",
 ]
 # src/MetroidPrime/PortReachStubs.cpp is diagnostic-only (MP_BOOT_STUBS), never listed.
 

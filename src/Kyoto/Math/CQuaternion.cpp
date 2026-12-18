@@ -186,6 +186,36 @@ CQuaternion CQuaternion::Slerp(const CQuaternion& a, const CQuaternion& b, float
   return CQuaternion(scale * (aScale * a.w + bScale * b.w),
                      vectorScale * (aScale * a.imaginary + bScale * b.imaginary));
 }
+/**************************************************************************/
+/*  quaternion.h                                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/***************************************
+*/
 
 CQuaternion CQuaternion::ShortestRotationArc(const CVector3f& from, const CVector3f& to) {
   CVector3f fromUnit = from;
@@ -196,22 +226,26 @@ CQuaternion CQuaternion::ShortestRotationArc(const CVector3f& from, const CVecto
   if (toUnit.IsNonZero()) {
     toUnit.Normalize();
   }
-  const CVector3f cross = CVector3f::Cross(fromUnit, toUnit);
-  if (cross.MagSquared() < 0.001f) {
-    if (CVector3f::Dot(fromUnit, toUnit) > 0.f) {
-      return NoRotation();
-    }
-    if (cross.CanBeNormalized()) {
-      return CQuaternion(0.f, cross.AsNormalized());
-    }
-    return NoRotation();
-  }
+  	constexpr float ALMOST_ONE = 0.99999975f;
+		float d = CVector3f::Dot(fromUnit, toUnit);
+		if (CMath::AbsF(d) > ALMOST_ONE) {
+			if (d >= 0) {
+				return NoRotation(); // Vectors are same.
+			}
+			const CVector3f axis = CVector3f::Cross(fromUnit,(CMath::AbsF(fromUnit.GetX()) <= CMath::AbsF(fromUnit.GetY()) && CMath::AbsF(fromUnit.GetX()) <= CMath::AbsF(fromUnit.GetZ())) ? CVector3f::Right(): CVector3f::Up()).Normalize();
+			CQuaternion quat = CQuaternion(0,axis.GetX(),axis.GetY(),axis.GetZ());
+      float length = CQuaternion::Dot(quat,quat);
+      return CQuaternion(quat.GetScalar()/length,quat.AxisX()/length,quat.AxisY()/length,quat.AxisZ()/length);
+		} else {
+			CVector3f c = CVector3f::Cross(fromUnit,toUnit);
+			float s = CMath::SqrtF((1.0f + d) * 2.0f);
+			float rs = 1.0f / s;
 
-  const float size =
-      CMath::SqrtF((1.f + CMath::Clamp(-1.f, CVector3f::Dot(fromUnit, toUnit), 1.f)) * 2.f);
-  return CQuaternion(0.5f * size, (1.f / size) * cross);
+			CQuaternion quat = CQuaternion(s * 0.5f,c.GetX() * rs,c.GetY() * rs,c.GetZ() * rs);
+      float length = CQuaternion::Dot(quat,quat);
+      return CQuaternion(quat.GetScalar()/length,quat.AxisX()/length,quat.AxisY()/length,quat.AxisZ()/length);
+		}
 }
-
 static inline float normalize_angle(float value) {
   static float skHalf = CRelAngle::FromDegrees(180.f).AsRadians();
   float angle = value;

@@ -1199,7 +1199,7 @@ void SetAutoAim(bool enabled) {
 
 bool PointerAim() {
   ReadEnv();
-  return EnvBool("MP2_POINTER_AIM", sPointerAim);
+  return true;
 }
 
 bool TrilogyRadialSelectors() {
@@ -1217,7 +1217,7 @@ void SetTrilogyRadialSelectors(bool enabled) {
 
 void SetPointerAim(bool enabled) {
   ReadEnv();
-  sPointerAim = enabled;
+  sPointerAim = true;
   Persist();
 }
 

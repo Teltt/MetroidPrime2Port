@@ -4,7 +4,10 @@
 #include "Kyoto/Math/CMath.hpp"
 #include "Kyoto/Math/CQuaternion.hpp"
 #include "Kyoto/Math/CRelAngle.hpp"
+#include "Kyoto/Math/CTransform4f.hpp"
 #include "Kyoto/Math/CUnitVector3f.hpp"
+#include "Kyoto/Math/CVector2f.hpp"
+#include "Kyoto/Math/CVector3f.hpp"
 #include "Kyoto/Math/CloseEnough.hpp"
 #include "Kyoto/Particles/CGenDescription.hpp"
 #include "MetroidPrime/CCameraManager.hpp"
@@ -12,6 +15,7 @@
 #include "MetroidPrime/CStateManager.hpp"
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/Player/CPlayerCameraBob.hpp"
+#include "MetroidPrime/Player/CPlayerReticle.hpp"
 #include "MetroidPrime/Player/CPlayerState.hpp"
 #include "MetroidPrime/ScriptObjects/CHUDBillboardEffect.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptCameraPitch.hpp"
@@ -20,6 +24,16 @@
 #include "MetroidPrime/TCastTo.hpp"
 #include "MetroidPrime/Tweaks/CTweakPlayer.hpp"
 #include "MetroidPrime/Tweaks/CTweakPlayerControls.hpp"
+#include "MetroidPrime/CPhysicsActor.hpp"
+#include "MetroidPrime/CCollisionActor.hpp"
+#include "MetroidPrime/CGameCollision.hpp"
+#include "WorldFormat/CMetroidAreaCollider.hpp"
+#include "Collision/CCollidableSphere.hpp"
+#include "Collision/CCollisionInfo.hpp"
+#include "Collision/CMaterialFilter.hpp"
+#include "Collision/CRayCastResult.hpp"
+#include "MetroidPrime/Player/CPlayerReticle.hpp"
+#include <cmath>
 
 #ifdef TARGET_PC
 #include "port_mouse.h"
@@ -89,6 +103,7 @@ void CFirstPersonCamera::UpdateTransform(CStateManager& mgr, float dt) {
   float cosPitch = cosf(mPitch);
   cosPitch = CMath::Limit(cosPitch, 1.f);
   CVector3f lookDir = playerXf.Rotate(CVector3f(0.f, cosPitch, sinPitch));
+#ifndef TARGET_PC
   if (player->IsInFreeLook()) {
     const float freeLookPitch = player->GetFreeLookAngleX();
     float angle = mPitch + freeLookPitch;
@@ -117,6 +132,7 @@ void CFirstPersonCamera::UpdateTransform(CStateManager& mgr, float dt) {
     }
     lookDir = playerXf.Rotate(freeLookDir);
   }
+#endif
 
 #ifdef TARGET_PC
   // Mouse aim replaces the view direction outright, and does not go through the free-look
@@ -160,6 +176,7 @@ void CFirstPersonCamera::UpdateTransform(CStateManager& mgr, float dt) {
     bob->SetCameraBobTransform(CTransform4f::Identity());
   }
 
+#ifndef TARGET_PC
   switch (player->GetOrbitState()) {
   case CPlayer::kOS_OrbitObject:
   case CPlayer::kOS_ForcedOrbitObject: {
@@ -223,6 +240,7 @@ void CFirstPersonCamera::UpdateTransform(CStateManager& mgr, float dt) {
   default:
     break;
   }
+#endif
 
   if (lookDir.IsMagnitudeSafe()) {
     lookDir.Normalize();
@@ -409,9 +427,15 @@ void CFirstPersonCamera::UpdateTransform(CStateManager& mgr, float dt) {
     bob->SetCameraBobTransform(bobXf);
   }
   mGunFollowXf = gunRotation.BuildTransform4f() * gunXf;
+#ifdef TARGET_PC
+  SetTransform(mGunFollowXf);
+  mGunFollowXf.SetTranslation(eyePos);
+  SetTranslation(eyePos);
+#else
   SetTransform(mGunFollowXf * bobXf.GetRotation());
   mGunFollowXf.SetTranslation(eyePos);
   SetTranslation(eyePos + player->GetTransform().Rotate(bobXf.GetTranslation()));
+#endif
   mGunFollowXf.Orthonormalize();
 }
 
@@ -421,6 +445,9 @@ void CFirstPersonCamera::Render(const CStateManager& mgr) const {}
 
 void CFirstPersonCamera::Reset(const CTransform4f& xf, CStateManager& mgr) {
   SetTransform(xf);
+  #ifdef TARGET_PC
+  springArm.Reset(xf, mgr);
+  #endif
   SetTranslation(GetPlayer(mgr).GetEyePosition());
   mGunFollowXf = GetTransform();
   mPitchId = kInvalidUniqueId;
@@ -435,6 +462,7 @@ void CFirstPersonCamera::SkipCinematic() {
 void CFirstPersonCamera::Think(float dt, CStateManager& mgr) {
   CPlayer* player = TCastToPtr< CPlayer >(mgr.ObjectById(GetWatchedObject()));
   if (!player || (player && player->GetHealthInfo()->GetHP() <= 0.f)) {
+        PortMouse::sReticle.Reset(mgr);
     return;
   }
   if (mFluidEffectsPending) {
@@ -444,15 +472,19 @@ void CFirstPersonCamera::Think(float dt, CStateManager& mgr) {
   if (!mDeferBallTransitionProcessing) {
     if (player->GetMorphballTransitionState() == CPlayer::kMS_Morphed) {
       if (player->GetCameraState() != CPlayer::kCS_Spawned) {
+        PortMouse::sReticle.Reset(mgr);
         return;
+
       }
       SetTransform(player->CreateTransformFromMovementDirection());
       SetTranslation(player->GetEyePosition());
+        PortMouse::sReticle.Reset(mgr);
       return;
     }
     if (player->GetMorphballTransitionState() != CPlayer::kMS_Unmorphed) {
       if (player->GetMorphballTransitionState() != CPlayer::kMS_Unmorphing ||
           !CMath::IsEpsilon(player->GetMorphBallTransitionFactor(), 1.f, 0.00001f)) {
+        PortMouse::sReticle.Reset(mgr);
         return;
       }
     }
@@ -465,7 +497,12 @@ void CFirstPersonCamera::Think(float dt, CStateManager& mgr) {
   const CTransform4f previous = GetTransform();
   UpdateElevation(mgr);
   UpdateTransform(mgr, dt);
-  SetTransform(ValidateCameraTransform(GetTransform(), previous, dt));
+  #ifdef TARGET_PC
+    springArm.physics_process(dt, mgr);
+    SetTransform(springArm.child_transform);
+	PortMouse::sReticle.PhysicsProcess(mgr,dt);
+  #endif
+  //SetTransform(ValidateCameraTransform(GetTransform(), previous, dt));
   if (mCloseInTimer > 0.f) {
     mCloseInTimer -= dt;
   }
@@ -543,3 +580,325 @@ void CFirstPersonCamera::SetScriptPitchId(TUniqueId uid) {
   mPitchId = uid;
   mPitchTransitionTimer = 1.f;
 }
+/**************************************************************************/
+/*  spring_arm_3d.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+
+float SpringArm3D::get_length() const {
+	return spring_length;
+}
+
+void SpringArm3D::set_length(float p_length) {
+
+
+	spring_length = p_length;
+}
+
+
+
+
+void SpringArm3D::set_mask(uint32_t p_mask) {
+	mask = p_mask;
+}
+
+uint32_t SpringArm3D::get_mask() {
+	return mask;
+}
+
+float SpringArm3D::get_margin() {
+	return margin;
+}
+
+void SpringArm3D::set_margin(float p_margin) {
+	margin = p_margin;
+}
+
+
+
+float SpringArm3D::get_hit_length() {
+	return current_spring_length;
+}
+
+bool SpringArm3D::DetectCollision(const CVector3f& from, const CVector3f& to, float radius,
+                                  float& distance, const CStateManager& mgr, int controllerIdx) {
+  CVector3f delta = to - from;
+  float length = delta.Magnitude();
+  const float invLength = 1.f / length;
+  CVector3f direction = delta * invLength;
+  bool clear = true;
+
+  if (length > 1.1920929e-6f) {
+    float margin = 2.f * radius;
+    CAABox bounds = CAABox::MakeMaxInvertedBox();
+    bounds.AccumulateBounds(from);
+    bounds.AccumulateBounds(to);
+    bounds = CAABox(bounds.GetMinPoint() - CVector3f(margin, margin, margin),
+                    bounds.GetMaxPoint() + CVector3f(margin, margin, margin));
+    rstl::reserved_vector< TUniqueId, 1024 > nearList;
+    mgr.BuildColliderList(nearList, *mgr.GetPlayer(controllerIdx), bounds);
+    CAreaCollisionCache cache(bounds);
+    CGameCollision::BuildAreaCollisionCache(mgr, cache);
+    if (cache.HasCacheOverflowed()) {
+      clear = false;
+    }
+    if (CGameCollision::DetectCollisionBoolean_Cached(
+            mgr, cache,
+            CCollidableSphere(CSphere(CVector3f::Zero(), radius), CMaterialList(kMT_Solid)),
+            CTransform4f::Translate(from),
+            CMaterialFilter::MakeIncludeExclude(
+                CMaterialList(kMT_Solid), CMaterialList(kMT_ProjectilePassthrough, kMT_Player,
+                                                        kMT_Character, kMT_CameraPassthrough)),
+            nearList)) {
+      distance = -1.f;
+      return true;
+    }
+
+    TUniqueId hitId = kInvalidUniqueId;
+    if (clear) {
+      const CCollidableSphere sphere(CSphere(CVector3f::Zero(), radius), CMaterialList(kMT_Solid));
+      const CMaterialFilter filter = CMaterialFilter::MakeIncludeExclude(
+          CMaterialList(kMT_Solid), CMaterialList(kMT_ProjectilePassthrough, kMT_Player,
+                                                  kMT_Character, kMT_CameraPassthrough));
+      CTransform4f testTransform = CTransform4f::Translate(from);
+      const int stepCount = static_cast< uint >(CMath::Max((length / 0.5f),1.0f));
+      const float stepScale = 1.f / stepCount;
+      const CVector3f step = stepScale * delta;
+      for (int i = 0; i < stepCount; ++i) {
+        CCollisionInfo hitInfo;
+        double hitDistance = step.Magnitude();
+        if (CGameCollision::DetectCollision_Cached_Moving(mgr, cache, sphere, testTransform, filter,
+                                                          nearList, direction, hitId, hitInfo,
+                                                          hitDistance)) {
+          clear = false;
+          distance = float(hitDistance + i * step.Magnitude());
+          break;
+        }
+        testTransform.SetTranslation(testTransform.GetTranslation() + step);
+      }
+    }
+  }
+  return !clear;
+}
+
+void SpringArm3D::process_spring(CStateManager& mgr) {
+  const CPlayer* player = mgr.GetPlayer(0);
+  if (player == nullptr){
+    return;
+  }
+  if (spring_length <= 0){
+    spring_length = 0.001f;
+  }
+  global_transform.SetTranslation(player->GetEyePosition());
+	// From
+	float motion_delta(1);
+	float motion_delta_unsafe(1);
+
+	CVector3f motion;
+	const CVector3f cast_direction(-get_total_offset().AsNormalizedSafe());
+
+	motion = CVector3f(cast_direction * (spring_length));
+
+  float distance = 0.0f;
+  CVector3f from = global_transform.GetTranslation();
+  CVector3f to = global_transform.GetTranslation() + motion;
+  bool intersected =DetectCollision(from, to, 0.2f, distance, mgr, 0);
+
+
+  float dist = distance;
+  dist -= margin;
+  dist = CMath::Max(0.001f, dist);
+  motion_delta = dist / (spring_length);
+
+if (intersected && distance >= 0){
+	current_spring_length = spring_length * motion_delta;
+}
+else{
+  current_spring_length = spring_length;
+}
+	child_transform.SetTranslation(global_transform.GetTranslation() + cast_direction * (current_spring_length));
+  child_transform.SetRotation(global_transform.GetRotation());
+
+}
+    void SpringArm3D::physics_process(float dt, CStateManager& mgr){
+      const CPlayer*player = mgr.GetPlayer(0);
+      if (player == nullptr){
+        return;
+      }
+      	update_camera_hit_pos(dt);
+	child_transform.SetRotation(global_transform.GetRotation());
+	process_offset(dt,mgr);
+	process_clearshot_offset(dt,mgr);
+	CVector3f total_offset =get_total_offset();
+	float offset_length = total_offset.Magnitude();
+	if (offset_length > 0){
+		
+		if (get_hit_length() < offset_length and get_hit_length() != spring_length){
+			spring_length = CMath::Max(CMath::MoveToward(spring_length,get_hit_length(),dt*10.0f)
+    ,0.001f);
+    }
+		else{
+			spring_length = CMath::Max(
+				CMath::MoveToward(spring_length,offset_length,dt*10.f),0.001f);
+      }
+    }
+      process_spring(mgr);
+	child_transform.SetRotation(global_transform.GetRotation());
+	old_camera_pos = player->GetTranslation();
+	head_track(dt,mgr);
+    };
+    void SpringArm3D::Reset(CTransform4f xf,CStateManager&mgr){
+      old_camera_pos = mgr.GetPlayer(0)->GetBoundingBox().GetCenterPoint()+mgr.GetPlayer(0)->GetTransform().GetForward();
+      camera_hit_pos=old_camera_pos;
+	    last_outside_hit =mgr.GetPlayer(0)->GetTransform().GetUp();
+      global_transform.SetRotation(xf.GetRotation());
+      global_transform.SetTranslation(mgr.GetPlayer(0)->GetBoundingBox().GetCenterPoint());
+      drag_offset = CVector3f::Zero();
+      clearshot_offset = CVector3f::Up();
+      spring_length = 5.0;
+
+    };
+    void SpringArm3D::update_camera_hit_pos(float delta){
+      CVector3f head_global_position= global_transform.GetTranslation();
+      camera_hit_pos = camera_hit_pos-head_global_position;
+      camera_hit_pos = CQuaternion::ShortestRotationArcClamped(camera_hit_pos.AsNormalizedSafe(),
+      (PortMouse::sReticle.hitPos-head_global_position).AsNormalizedSafe(),CRelAngle::FromDegrees(120.0f*delta)).BuildTransform4f().Rotate(camera_hit_pos);
+      if (camera_hit_pos.IsEqu(CVector3f::Zero())){
+        camera_hit_pos = PortMouse::sReticle.hitPos-head_global_position;
+      }
+      camera_hit_pos+=head_global_position;
+      camera_hit_pos = CVector3f::MoveToward(camera_hit_pos,PortMouse::sReticle.hitPos, delta*20);
+    };
+    void SpringArm3D::clamp_head_rotation(){
+      CVector3f limit = CVector3f(X_ROTATION_LIMIT*0.85,4,0)*-M_PIF;
+      CVector3f rotation = global_transform.GetRotation().get_euler();
+      rotation=(CVector3f::Max(rotation,limit));
+      rotation=(CVector3f::Min(rotation,-limit));
+      global_transform.set_euler(rotation);
+    };
+    CVector3f SpringArm3D::head_cam_pos(){
+      CVector3f head_global_position= global_transform.GetTranslation();
+
+      CVector3f head_backward= -global_transform.GetForward();
+      CVector3f local_pos = child_transform.GetInverse()*(head_global_position-head_backward*0.01);
+	    return child_transform.GetRotation()*(local_pos*CVector3f(0,1,0));
+    };
+    float SpringArm3D::get_center_distance(CVector3f look_pos,CVector3f head_pos,CStateManager&mgr){
+      SView view = ReadView(mgr,0);  
+      view.xf.SetTranslation(view.xf.GetTranslation() - clearshot_offset);
+	    float head_x, head_y;
+      head_x = 0;
+      head_y = 0;
+  CPlayerReticle::Unproject(view,look_pos,head_x,head_y);  
+	    float my_x, my_y;
+      my_x = 0;
+      my_y = 0;
+  CPlayerReticle::Unproject(view,head_pos,my_x,my_y);
+	return (CVector2f(head_x,head_y/view.aspect)-CVector2f(my_x,my_y/view.aspect)).Magnitude()*0.5f;
+
+    };
+    void SpringArm3D::head_track(float delta,CStateManager&mgr){
+        CVector3f from = head_cam_pos();
+        CVector3f to = camera_hit_pos-(child_transform.GetTranslation()-clearshot_offset);
+        CQuaternion turn = CQuaternion::ShortestRotationArc(from,to);
+        float cen_dist = get_center_distance(camera_hit_pos,
+        from+(child_transform.GetTranslation()-clearshot_offset),mgr);
+        cen_dist = CMath::Min((global_transform.GetTranslation()-camera_hit_pos).Magnitude()*0.051f,cen_dist);
+          CVector2f mouse = PortMouse::sReticle.ReadMouseTravel();
+          SView view = ReadView(mgr,0);
+          mouse=CVector2f(mouse.GetX(),mouse.GetY());
+          bool cond = (mouse.Magnitude() > 4.0);
+        if (cen_dist > 0.02f){
+          head_track_turn(delta,cen_dist,turn,cond);
+        }
+
+    };
+    void SpringArm3D::head_track_turn(float delta,float cen_dist,CQuaternion turn,bool cond){
+        if (std::isnan(turn.GetVector().GetX()) || turn.AngleFrom(CQuaternion::NoRotation()).AsRadians() <= 0.0){
+            return;
+        }
+          travel_factor = cond ? 0.95 : CMath::MoveToward(travel_factor, 1.0,delta*5);
+          CVector3f turn_euler = turn.BuildTransform4f().get_euler();
+          turn_euler.SetX(turn_euler.GetX() *CMath::Clamp(CMath::ReMap(
+            CMath::AbsF(turn_euler.GetX())
+            ,0.0f,M_PIF*X_ROTATION_LIMIT,1.0f,3.0f),
+            1.0f,2.0f
+            ));
+          turn_euler.SetY(turn_euler.GetY()*0.5);
+          CTransform4f pretend = CTransform4f::Identity();
+          pretend.set_euler(turn_euler);
+          CQuaternion turn2 = CQuaternion::FromMatrix(pretend);
+          if (turn2.AngleFrom(CQuaternion::NoRotation()).AsRadians() <= 0.0){
+            return;
+          }
+          float turn_delta = powf(cen_dist,1.25)*24*delta*travel_factor;
+          float turn_angle = CMath::AbsF(CMath::AngleDifference(turn2.AngleFrom(CQuaternion::NoRotation()).AsRadians(),0));
+          turn_delta = CMath::Min(turn_delta,turn_angle);
+          turn2=CQuaternion::Slerp(CQuaternion::NoRotation(),turn2,turn_delta/turn_angle);
+          global_transform.set_quaternion(turn2*CQuaternion::FromMatrix(global_transform.GetRotation()));
+          clearshot_offset = turn2.Transform(clearshot_offset);
+          clamp_head_rotation();
+      
+    };
+    CVector3f SpringArm3D::get_total_offset(){
+      	CVector3f return_offset = -clearshot_offset+drag_offset+global_transform.GetForward()*7-local_offset;
+	      return return_offset;
+    };
+    void SpringArm3D::process_clearshot_offset(float delta,CStateManager&mgr){
+        const CPlayer* player = mgr.GetPlayer(0);
+        float radius_offset =player->GetBoundingBox().GetWidth()*1.0f*1.5;
+        CVector3f pos = player->GetTranslation();
+        float player_radius = radius_offset;
+        CVector3f current_hit = camera_hit_pos-pos;
+        current_hit = CVector3f::ProjectPlane(current_hit,global_transform.GetForward());
+        CVector3f head_to_feet =(player->GetTransform().GetUp()).AsNormalizedSafe();
+        CVector3f line = CVector3f::Project(current_hit,head_to_feet);
+        float line_length = line.Magnitude();
+        if (line_length > player->GetBoundingBox().GetHeight()-0.25f){
+          line = line.AsNormalizedSafe()*(player->GetBoundingBox().GetHeight()-0.25f);
+        }
+        CVector3f target_outside = (
+          current_hit-line).AsNormalizedSafe()*(
+          player_radius)+line;
+        if((current_hit-line).Magnitude()<=player_radius){
+          target_outside = last_outside_hit;
+        }else{
+          last_outside_hit = target_outside;
+          last_outside_hit.SetZ(CMath::Max(last_outside_hit.GetZ(),radius_offset*3.0f));
+        }
+          
+        clearshot_offset = CVector3f::MoveToward(clearshot_offset,last_outside_hit.AsNormalizedSafe()*1.0+head_to_feet*0.5,delta*7);
+    };
+    void SpringArm3D::process_offset(float delta,CStateManager&mgr){
+      const CPlayer* player = mgr.GetPlayer(0);
+        CVector3f z = -global_transform.GetForward();
+	      CVector3f goal = CVector3f::ProjectPlane(player->GetLastVelocity(),z)*0.005;
+	      goal -= CVector3f::Project(player->GetLastVelocity(),z).AsNormalizedSafe()*CVector3f::SignedLength(player->GetLastVelocity(),z)*0.1;
+	      drag_offset = CVector3f::MoveToward(drag_offset,goal,delta*10);
+    };

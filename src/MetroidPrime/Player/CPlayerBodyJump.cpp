@@ -30,13 +30,14 @@ void CPlayerBodyController::SJumpState::Start(CStateManager& mgr,
       controller.RequestAnimation(CAnimPlaybackParms(best.second, -1, 1.f, true), false, false);
       mState = kS_IntoJump;
     } else if (!PlayJump(mgr, controller)) {
+
       PlayJumpLoop(mgr, controller);
     }
   } else {
     mAnimationVariant = -1;
     mState = kS_Invalid;
   }
-
+  spinning = false;
   mHardLandingPending = commandMgr.GetCmd(kPBSC_HardLanding) != nullptr;
 }
 
@@ -44,6 +45,23 @@ bool CPlayerBodyController::SJumpState::Update(CStateManager& mgr,
                                                CPlayerBodyController& controller) {
   CPlayerBodyStateCmdMgr& commandMgr = controller.CommandMgr();
   const CPlayerBodyStateCmd* jump = commandMgr.GetCmd(kPBSC_Jump);
+  const CPBCJumpCmd* jumpcmd = static_cast< const CPBCJumpCmd* >(jump);
+  //Couldn't think of how else to do this properly
+  bool startspin = jumpcmd != nullptr && jumpcmd->GetJumpParameter() == 5;
+  if(startspin && !spinning  && (mState == kS_Loop || mState == kS_Jump)){
+    const CPASAnimParmData parms(static_cast< pas::EAnimationState >(kPAS_Locomotion),
+                               CPASAnimParm::FromEnum(9), CPASAnimParm::FromEnum(0));
+  const rstl::pair< float, int > best =
+      controller.GetPASDatabase().FindBestAnimation(parms, *mgr.Random(), -1);
+  if (best.first > FLT_EPSILON) {
+    controller.RequestAnimation(CAnimPlaybackParms(best.second, -1, 1.f, true), true, false);
+    spinning = true;
+    mState = kS_Loop;
+  }
+} else if (!startspin && spinning) {
+  spinning = false;
+  PlayJumpLoop(mgr, controller);
+}
   mHardLandingPending |= commandMgr.GetCmd(kPBSC_HardLanding) != nullptr;
 
   switch (mState) {
@@ -97,7 +115,8 @@ bool CPlayerBodyController::SJumpState::PlayDoubleJump(CStateManager& mgr,
   const CPASDatabase& database = controller.GetPASDatabase();
   const rstl::pair< float, int > best = database.FindBestAnimation(parms, *mgr.Random(), -1);
   if (best.first > FLT_EPSILON) {
-    controller.RequestAnimation(CAnimPlaybackParms(best.second, -1, 1.f, true), false, false);
+    spinning = true;
+    controller.RequestAnimation(CAnimPlaybackParms(86, -1, 1.f, true), false, false);
     mState = kS_Jump;
     return true;
   }
